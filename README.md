@@ -421,7 +421,41 @@ New-NetFirewallRule -DisplayName "ASTRA HL7 5320"  -Direction Inbound -Protocol 
 
 Έλεγχος από έξω: `Test-NetConnection astra.example.com -Port 5310` (ή `nc -vz`).
 
-#### Allow-list μέσα στο astra
+#### Tunnel (ngrok) για δημόσιο TCP endpoint
+
+Αν δεν υπάρχει δημόσια IP (π.χ. CGNAT), ο listener εκτίθεται μέσω ngrok TCP tunnel:
+
+```powershell
+cd medilab\astra
+npm start                              # astra με ενεργό αναλυτή σε server mode (:5310)
+npm run tunnel                         # ή: npm run tunnel -- -Port 5320
+npm run tunnel -- -Status              # ενεργά tunnels
+npm run tunnel -- -AllowCidr "203.0.113.10/32"   # περιορισμός πηγής στο ngrok
+```
+
+Το script:
+
+1. ελέγχει ότι η θύρα ακούει τοπικά,
+2. ξεκινά `ngrok tcp <port>` και διαβάζει το public endpoint από το local API (`:4040`),
+3. τυπώνει `host:port` και τις ρυθμίσεις που χρειάζεται ο αναλυτής.
+
+> ⚠️ Το ngrok απαιτεί **κάρτα** (χωρίς χρέωση) για TCP endpoints:
+> https://dashboard.ngrok.com/settings#id-verification
+> Χωρίς κάρτα επιστρέφει `ERR_NGROK_8013` (το script το εξηγεί).
+
+**Σημαντικό για το allow-list:** μέσω tunnel το astra βλέπει ως peer τον **ngrok agent**
+(`127.0.0.1`), όχι την πραγματική IP του αναλυτή. Άρα:
+
+- Άφησε `allowedIps` κενό για εκείνον τον αναλυτή (ή βάλε `127.0.0.1`), και
+- περιόρισε την πρόσβαση στο επίπεδο του tunnel (`-AllowCidr`, ngrok dashboard).
+
+Με HL7/MLLP ισχύει το ίδιο — το tunnel μεταφέρει αδιαφανώς bytes, οπότε τα
+`MSH/OBX` και τα `ACK AA` περνούν κανονικά.
+
+Εναλλακτικές με δημόσιο TCP: VPS με Security Group, on-prem port forwarding, ή
+WireGuard/Tailscale (χωρίς δημόσιο port).
+
+### Allow-list μέσα στο astra
 
 Εκτός από firewall, το astra φιλτράρει τις συνδέσεις. Υπάρχουν δύο επίπεδα:
 
