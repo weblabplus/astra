@@ -10,7 +10,7 @@ services:
     region: frankfurt
     branch: main
     repo: https://github.com/weblabplus/astra
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true
