@@ -87,23 +87,35 @@ if (-not $listening) {
 
 Write-Host "→ Άνοιγμα ngrok TCP tunnel για localhost:$Port…" -ForegroundColor Cyan
 $existing = Get-Tunnels
+$existingTcp = $null
 if ($existing -and $existing.tunnels) {
-  Write-Host 'Υπάρχει ήδη ενεργό ngrok. Τα tunnels:' -ForegroundColor DarkGray
-  $existing.tunnels | ForEach-Object { Write-Host ("  {0}" -f $_.public_url) -ForegroundColor DarkGray }
+  $existingTcp = $existing.tunnels | Where-Object { $_.proto -eq 'tcp' } | Select-Object -First 1
 }
 
-$log = Join-Path $root 'logs\ngrok.out.log'
-$errLog = Join-Path $root 'logs\ngrok.err.log'
+if ($existingTcp) {
+  $endpoint = ($existingTcp.public_url -replace '^tcp://', '')
+  Write-Host 'Υπάρχει ήδη ενεργό ngrok tunnel (free plan: 1 τη φορά).' -ForegroundColor Yellow
+  Write-Host ("   endpoint: {0}  →  {1}" -f $endpoint, $existingTcp.config.addr) -ForegroundColor White
+  $parts = $endpoint.Split(':')
+  Write-Host ''
+  Write-Host 'Ρύθμισε τον αναλυτή:' -ForegroundColor Cyan
+  Write-Host ("   Host: {0}" -f $parts[0])
+  Write-Host ("   Port: {0}" -f $parts[1])
+  Write-Host ''
+  Write-Host 'Για νέο tunnel σε άλλη θύρα, σταμάτησε πρώτα το υπάρχον: Get-Process ngrok | Stop-Process' -ForegroundColor DarkGray
+  exit 0
+}
+
+$log = Join-Path $root 'logs\ngrok.log'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 
-$ngrokArgs = @('tcp', "$Port", '--log', 'stdout', '--log-format', 'json')
+$ngrokArgs = @('tcp', "$Port", '--log', $log, '--log-format', 'json')
 if ($AllowCidr) {
   $ngrokArgs += @('--cidr-allow', ($AllowCidr -join ','))
   Write-Host ("→ Περιορισμός σε CIDR: {0}" -f ($AllowCidr -join ', ')) -ForegroundColor DarkGray
 }
 
-$process = Start-Process -FilePath $ngrok -ArgumentList $ngrokArgs `
-  -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $errLog
+$process = Start-Process -FilePath $ngrok -ArgumentList $ngrokArgs -PassThru -WindowStyle Hidden
 $publicUrl = $null
 for ($i = 0; $i -lt 40; $i++) {
   Start-Sleep -Milliseconds 500
@@ -118,8 +130,8 @@ for ($i = 0; $i -lt 40; $i++) {
 
 if (-not $publicUrl) {
   $message = 'Το tunnel δεν ξεκίνησε.'
-  if (Test-Path $errLog) {
-    $tail = (Get-Content $errLog -Tail 5) -join ' '
+  if (Test-Path $log) {
+    $tail = (Get-Content $log -Tail 5) -join ' '
     if ($tail) { $message = "$message $tail" }
   }
   if ($tail -match 'ERR_NGROK_8013' -or $tail -match 'credit or debit card') {
