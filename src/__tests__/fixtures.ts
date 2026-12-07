@@ -18,6 +18,7 @@ export function makeInstrument(
     port: overrides.port ?? 0,
     profile,
     enabled: overrides.enabled ?? true,
+    allowedIps: overrides.allowedIps ?? [],
     options: { ...defaultOptions(protocol, profile), ...(overrides.options ?? {}) },
   };
 }

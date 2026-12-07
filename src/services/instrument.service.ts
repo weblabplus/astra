@@ -7,6 +7,8 @@ import type {
 } from '../domain/types';
 import type { RuntimeManager } from '../runtime/runtime-manager';
 import { getProfile, PROFILES } from '../instruments/profiles';
+import { parseIpRule } from '../protocol/tcp/ip-allow-list';
+import { env } from '../config/env';
 
 export class InstrumentError extends Error {
   constructor(
@@ -36,6 +38,29 @@ function validate(input: InstrumentInput): void {
   if (input.profile && !PROFILES[input.profile.toLowerCase()]) {
     throw new InstrumentError(400, `Άγνωστο profile "${input.profile}"`);
   }
+  if (input.allowedIps) {
+    const invalid = input.allowedIps.filter((entry) => parseIpRule(entry) === null);
+    if (invalid.length > 0) {
+      throw new InstrumentError(400, `Μη έγκυρες IP/CIDR στο allow-list: ${invalid.join(', ')}`);
+    }
+  }
+}
+
+/** Καθαρίζει κενά/διπλότυπα και δέχεται και comma-separated string από clients. */
+export function normalizeAllowedIps(value: string[] | string | undefined | null): string[] {
+  if (!value) return [];
+  const entries = Array.isArray(value) ? value : String(value).split(/[,\s]+/);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of entries) {
+    const trimmed = String(entry).trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
 }
 
 export class InstrumentService {
@@ -53,6 +78,13 @@ export class InstrumentService {
     }));
   }
 
+  /** Global default allow-list (όταν ο αναλυτής δεν έχει δική του). */
+  globalPolicy() {
+    return {
+      allowedIps: normalizeAllowedIps(env.allowedIps),
+    };
+  }
+
   list(): Promise<InstrumentConfig[]> {
     return this.instruments.list();
   }
@@ -64,8 +96,12 @@ export class InstrumentService {
   }
 
   async create(input: InstrumentInput): Promise<InstrumentConfig> {
-    validate(input);
-    const created = await this.instruments.create(input);
+    const normalized: InstrumentInput = {
+      ...input,
+      allowedIps: normalizeAllowedIps(input.allowedIps),
+    };
+    validate(normalized);
+    const created = await this.instruments.create(normalized);
     await this.runtime.reload(created.id);
     return created;
   }
@@ -82,6 +118,9 @@ export class InstrumentService {
       port: input.port ?? existing.port,
       profile: input.profile ?? existing.profile,
       enabled: input.enabled ?? existing.enabled,
+      allowedIps: input.allowedIps !== undefined
+        ? normalizeAllowedIps(input.allowedIps)
+        : existing.allowedIps,
       options: { ...existing.options, ...(input.options ?? {}) },
     };
     validate(merged);

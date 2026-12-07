@@ -45,6 +45,11 @@ export function createApiRouter(deps: ApiDependencies): Router {
     res.json(deps.instruments.listProfiles());
   });
 
+  /** Global default allow-list (fallback όταν ο αναλυτής δεν έχει δική του). */
+  router.get('/security', (_req, res) => {
+    res.json(deps.instruments.globalPolicy());
+  });
+
   // ── Instruments ────────────────────────────────────────────
   router.get(
     '/instruments',

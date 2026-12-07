@@ -20,6 +20,7 @@ interface InstrumentRow {
   port: number;
   profile: string;
   enabled: boolean;
+  allowed_ips: string[] | null;
   options: Partial<InstrumentOptions> | null;
 }
 
@@ -35,6 +36,7 @@ function toConfig(row: InstrumentRow): InstrumentConfig {
     port: row.port,
     profile: row.profile,
     enabled: row.enabled,
+    allowedIps: Array.isArray(row.allowed_ips) ? row.allowed_ips : [],
     options: { ...defaultOptions(row.protocol, row.profile), ...(row.options ?? {}) },
   };
 }
@@ -68,8 +70,8 @@ export class PgInstrumentRepository implements InstrumentRepository {
     const options = { ...defaultOptions(input.protocol, profile), ...(input.options ?? {}) };
     const rows = await query<InstrumentRow>(
       `INSERT INTO ${table('instruments')}
-         (code, name, model, protocol, mode, host, port, profile, enabled, options)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+         (code, name, model, protocol, mode, host, port, profile, enabled, allowed_ips, options)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
        RETURNING *`,
       [
         input.code,
@@ -81,6 +83,7 @@ export class PgInstrumentRepository implements InstrumentRepository {
         input.port,
         profile,
         input.enabled ?? true,
+        JSON.stringify(input.allowedIps ?? []),
         JSON.stringify(options),
       ],
     );
@@ -109,7 +112,8 @@ export class PgInstrumentRepository implements InstrumentRepository {
               port = $7,
               profile = $8,
               enabled = $9,
-              options = $10::jsonb,
+              allowed_ips = $10::jsonb,
+              options = $11::jsonb,
               updated_at = now()
         WHERE id = $1
         RETURNING *`,
@@ -123,6 +127,7 @@ export class PgInstrumentRepository implements InstrumentRepository {
         input.port ?? existing.port,
         profile,
         input.enabled ?? existing.enabled,
+        JSON.stringify(input.allowedIps ?? existing.allowedIps),
         JSON.stringify(options),
       ],
     );

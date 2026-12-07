@@ -44,6 +44,7 @@ export class MemoryInstrumentRepository implements InstrumentRepository {
       port: input.port,
       profile,
       enabled: input.enabled ?? true,
+      allowedIps: Array.isArray(input.allowedIps) ? [...input.allowedIps] : [],
       options: { ...defaultOptions(input.protocol, profile), ...(input.options ?? {}) },
     };
     this.items.set(config.id, config);
@@ -60,6 +61,7 @@ export class MemoryInstrumentRepository implements InstrumentRepository {
       host: input.host ?? existing.host,
       profile: input.profile ?? existing.profile,
       enabled: input.enabled ?? existing.enabled,
+      allowedIps: input.allowedIps ?? existing.allowedIps,
       options: { ...existing.options, ...(input.options ?? {}) },
     };
     this.items.set(id, updated);

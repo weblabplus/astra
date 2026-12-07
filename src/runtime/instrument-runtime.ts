@@ -34,6 +34,15 @@ export class InstrumentRuntime {
   private since = new Date().toISOString();
   private readonly allowed = makeAllowListChecker(env.allowedIps);
 
+  /** Per-instrument allow-list· αν είναι κενή, ισχύει το global `ASTRA_ALLOWED_IPS`. */
+  private allowsRemote(address: string | undefined): boolean {
+    const perInstrument = this.instrument.allowedIps ?? [];
+    if (perInstrument.length > 0) {
+      return makeAllowListChecker(perInstrument.join(',')).allows(address);
+    }
+    return this.allowed.allows(address);
+  }
+
   constructor(
     readonly instrument: InstrumentConfig,
     private readonly ingest: IngestService,
@@ -111,9 +120,9 @@ export class InstrumentRuntime {
 
   private acceptSocket(socket: Socket): void {
     const remote = socket.remoteAddress ?? '';
-    if (!this.allowed.allows(remote)) {
+    if (!this.allowsRemote(remote)) {
       logger.warn(
-        `[${this.instrument.code}] απόρριψη σύνδεσης από ${remote} (εκτός ASTRA_ALLOWED_IPS)`,
+        `[${this.instrument.code}] απόρριψη σύνδεσης από ${remote} (εκτός allow-list)`,
       );
       this.ingest
         .log({

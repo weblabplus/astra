@@ -71,6 +71,8 @@ export interface InstrumentConfig {
   port: number;
   profile: string;
   enabled: boolean;
+  /** Server mode: επιτρεπόμενες IP/CIDR για εισερχόμενες συνδέσεις. Κενό = global default. */
+  allowedIps: string[];
   options: InstrumentOptions;
 }
 
@@ -84,6 +86,7 @@ export interface InstrumentInput {
   port: number;
   profile?: string;
   enabled?: boolean;
+  allowedIps?: string[];
   options?: Partial<InstrumentOptions>;
 }
 

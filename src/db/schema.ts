@@ -17,10 +17,15 @@ CREATE TABLE IF NOT EXISTS ${schema}.instruments (
   port        integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
   profile     text NOT NULL DEFAULT 'generic',
   enabled     boolean NOT NULL DEFAULT true,
+  allowed_ips jsonb NOT NULL DEFAULT '[]'::jsonb,
   options     jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
+
+-- Υπάρχοντα deployments: προσθήκη στήλης χωρίς απώλεια δεδομένων.
+ALTER TABLE ${schema}.instruments
+  ADD COLUMN IF NOT EXISTS allowed_ips jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS ${schema}.orders (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),

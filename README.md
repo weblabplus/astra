@@ -423,16 +423,25 @@ New-NetFirewallRule -DisplayName "ASTRA HL7 5320"  -Direction Inbound -Protocol 
 
 #### Allow-list μέσα στο astra
 
-Εκτός από firewall, το astra φιλτράρει τις συνδέσεις:
+Εκτός από firewall, το astra φιλτράρει τις συνδέσεις. Υπάρχουν δύο επίπεδα:
 
-```env
-ASTRA_ALLOWED_IPS=203.0.113.10,198.51.100.0/24
-```
+1. **Ανά αναλυτή** (προτεινόμενο) — πεδίο *Ασφάλεια σύνδεσης* στη φόρμα του αναλυτή
+   στο admin (`allowedIps`), ή `PATCH /api/instruments/:id` με
+   `{ "allowedIps": ["203.0.113.10", "192.168.10.0/24"] }`.
+2. **Global default** — `ASTRA_ALLOWED_IPS`, ισχύει μόνο όταν ο αναλυτής **δεν** έχει
+   δική του λίστα.
 
-- Υποστηρίζει μεμονωμένα IP, CIDR (IPv4/IPv6) και `*`.
-- Κενή τιμή = επιτρέπονται όλοι.
+Συμπεριφορά:
+
+- Υποστηρίζονται μεμονωμένα IP, CIDR (IPv4/IPv6) και `*` (όλα).
+- Κενή λίστα σε **όλα** τα επίπεδα = επιτρέπονται όλοι.
+- Μη έγκυρη καταχώρηση απορρίπτεται με `400` και σαφές μήνυμα.
 - Κάθε απόρριψη καταγράφεται στο `messages` (`messageType = CONNECTION`,
   `error = IP not allowed`) και εμφανίζεται στο live log του admin.
+- Η αλλαγή εφαρμόζεται **αμέσως** (restart του runtime του αναλυτή).
+
+Χρήσιμα endpoints: `GET /api/security` (global policy), `GET /api/instruments`
+(περιλαμβάνει `allowedIps` ανά όργανο).
 
 > 🔒 Τα ASTM/HL7 **δεν έχουν authentication**. Μην αφήνεις ανοιχτά ports χωρίς
 > IP allow-list ή VPN· οποιοσδήποτε θα μπορούσε να στείλει ψεύτικα αποτελέσματα.
