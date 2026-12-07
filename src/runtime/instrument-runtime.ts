@@ -2,7 +2,9 @@ import { createServer, connect, Server, Socket } from 'net';
 import type { InstrumentConfig, OrderRequest } from '../domain/types';
 import { createSession } from '../instruments/factory';
 import type { AnalyzerSession, SendResult } from '../protocol/tcp/session';
+import { makeAllowListChecker } from '../protocol/tcp/ip-allow-list';
 import type { IngestService } from '../services/ingest.service';
+import { env } from '../config/env';
 import { logger, truncate } from '../logger';
 
 export type LinkState = 'stopped' | 'listening' | 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -30,6 +32,7 @@ export class InstrumentRuntime {
   private peer: string | null = null;
   private lastError: string | null = null;
   private since = new Date().toISOString();
+  private readonly allowed = makeAllowListChecker(env.allowedIps);
 
   constructor(
     readonly instrument: InstrumentConfig,
@@ -107,6 +110,28 @@ export class InstrumentRuntime {
   }
 
   private acceptSocket(socket: Socket): void {
+    const remote = socket.remoteAddress ?? '';
+    if (!this.allowed.allows(remote)) {
+      logger.warn(
+        `[${this.instrument.code}] απόρριψη σύνδεσης από ${remote} (εκτός ASTRA_ALLOWED_IPS)`,
+      );
+      this.ingest
+        .log({
+          instrumentId: this.instrument.id,
+          direction: 'in',
+          protocol: this.instrument.protocol,
+          mode: this.instrument.mode,
+          messageType: 'CONNECTION',
+          controlId: null,
+          status: 'error',
+          error: 'IP not allowed',
+          payload: `rejected connection from ${remote}`,
+        })
+        .catch(() => undefined);
+      socket.destroy();
+      return;
+    }
+
     socket.setNoDelay(true);
     socket.setKeepAlive(true, 30_000);
     this.peer = `${socket.remoteAddress ?? '?'}:${socket.remotePort ?? '?'}`;

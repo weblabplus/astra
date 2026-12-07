@@ -39,3 +39,5 @@ services:
         sync: false
       - key: ASTRA_API_KEY
         sync: false
+      - key: ASTRA_ALLOWED_IPS
+        sync: false

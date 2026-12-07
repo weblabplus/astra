@@ -57,6 +57,8 @@ export const env = {
   frameSize: int('ASTRA_FRAME_SIZE', 240),
   checksum: bool('ASTRA_CHECKSUM', true),
   defaultProfile: (process.env.ASTRA_DEFAULT_PROFILE || 'generic').trim(),
+  /** Server mode: λίστα επιτρεπόμενων IP/CIDR για εισερχόμενες συνδέσεις. */
+  allowedIps: (process.env.ASTRA_ALLOWED_IPS || '').trim(),
 } as const;
 
 export function requireDatabaseUrl(): string {

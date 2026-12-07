@@ -386,10 +386,56 @@ npm run reset       # TRUNCATE μόνο των astra.results/messages/orders/ins
 `ASTRA_AUTO_MIGRATE`. Η θύρα δεσμεύεται από το `PORT` που δίνει το Render.
 
 > ⚠️ **TCP ingress:** Το Render εκθέτει μόνο HTTP(S). Οι TCP listeners των αναλυτών
-> (server mode) **δεν** είναι προσβάσιμοι από το internet μέσω Render. Σε cloud
-> deployment δουλεύει πλήρως το **client mode** (το astra συνδέεται εξερχόμενα στον
-> αναλυτή μέσω port forwarding/VPN) και το REST API. Για server mode χρειάζεται
-> host με δημόσια TCP ports (VM/on-prem) ή tunnel.
+> (server mode) **δεν** είναι προσβάσιμοι από το internet μέσω Render. Δείτε
+> [Έκθεση TCP ports](#έκθεση-tcp-ports-αναλυτών) για τις επιλογές.
+
+### Έκθεση TCP ports (αναλυτές)
+
+Το Render **δεν** μπορεί να δεχθεί inbound raw TCP (μόνο HTTP/S· τα private services
+είναι internal-only). Για server mode χρειάζεται host με **δημόσια IP**:
+
+1. **VPS** (Hetzner/DO/Contabo) — το astra τρέχει εκεί· ανοίγεις τα ports στο
+   firewall του provider + στο OS.
+2. **On-prem** μηχάνημα στο εργαστήριο — port forwarding στο router.
+3. **Tunnel** (ngrok TCP / Cloudflare Tunnel / WireGuard) — αν δεν υπάρχει δημόσια IP.
+
+#### Βήματα (VPS, Ubuntu)
+
+```bash
+# 1) Άνοιγμα ports στο OS firewall
+sudo ufw allow 5310/tcp comment 'ASTRA ASTM'
+sudo ufw allow 5320/tcp comment 'ASTRA HL7'
+sudo ufw status
+
+# 2) Άνοιγμα των ίδιων ports στο firewall του cloud provider (Security Group)
+#    και περιορισμός στα IP των αναλυτών, π.χ. 203.0.113.10/32
+```
+
+#### Βήματα (on-prem Windows)
+
+```powershell
+New-NetFirewallRule -DisplayName "ASTRA ASTM 5310" -Direction Inbound -Protocol TCP -LocalPort 5310 -Action Allow
+New-NetFirewallRule -DisplayName "ASTRA HL7 5320"  -Direction Inbound -Protocol TCP -LocalPort 5320 -Action Allow
+# Router: Port Forwarding external 5310 -> <LAN IP>:5310
+```
+
+Έλεγχος από έξω: `Test-NetConnection astra.example.com -Port 5310` (ή `nc -vz`).
+
+#### Allow-list μέσα στο astra
+
+Εκτός από firewall, το astra φιλτράρει τις συνδέσεις:
+
+```env
+ASTRA_ALLOWED_IPS=203.0.113.10,198.51.100.0/24
+```
+
+- Υποστηρίζει μεμονωμένα IP, CIDR (IPv4/IPv6) και `*`.
+- Κενή τιμή = επιτρέπονται όλοι.
+- Κάθε απόρριψη καταγράφεται στο `messages` (`messageType = CONNECTION`,
+  `error = IP not allowed`) και εμφανίζεται στο live log του admin.
+
+> 🔒 Τα ASTM/HL7 **δεν έχουν authentication**. Μην αφήνεις ανοιχτά ports χωρίς
+> IP allow-list ή VPN· οποιοσδήποτε θα μπορούσε να στείλει ψεύτικα αποτελέσματα.
 
 ## 11. Επόμενα βήματα
 
