@@ -1,0 +1,400 @@
+# ASTRA — Analyzer Connectivity Gateway
+
+Ανεξάρτητο backend για τη **διασύνδεση του LIS με αναλυτές βιοχημικών/αιματολογικών
+εξετάσεων** (π.χ. Abbott Alinity) μέσω **TCP**, με υποστήριξη **ASTM E1394** και
+**HL7 v2.x (MLLP)**.
+
+- Στέλνει **παραγγελίες/εξετάσεις** προς τον αναλυτή (order messages).
+- Παραλαμβάνει **αποτελέσματα** και τα αποθηκεύει στο Neon (schema `astra`).
+- Λειτουργεί και ως **SERVER** (αναμονή σύνδεσης από τον αναλυτή) και ως **CLIENT**
+  (σύνδεση προς τον αναλυτή), ανά όργανο.
+- Περιλαμβάνει **προσομοιωτή αναλυτή** για δοκιμές χωρίς φυσικό μηχάνημα.
+
+> Το project είναι **πλήρως ανεξάρτητο**: δικό του `package.json`, `node_modules`,
+> build και tests. Χρησιμοποιεί το ίδιο Neon database με το `medilab/backend`, αλλά
+> σε **ξεχωριστό schema** (`astra`) ώστε να μην υπάρχει καμία σύγκρουση.
+
+---
+
+## 1. Αρχιτεκτονική
+
+```mermaid
+flowchart LR
+    ANA["Αναλυτής\n(Alinity / άλλος)"] -- TCP: ASTM ή HL7/MLLP --> RT["InstrumentRuntime\n(server ή client mode)"]
+    RT --> SES["AstmSession / Hl7Session\nframing, ACK/NAK, timeouts"]
+    SES --> ING["IngestService\nmessage log, order matching"]
+    ING --> DB[("Neon PostgreSQL\nschema: astra")]
+    ORD["OrderService\n(REST API)"] --> RT
+    API["Express REST API"] --> ORD
+    SIM["Analyzer Simulator"] -. δοκιμές .-> RT
+```
+
+| Στοιχείο | Ρόλος |
+| --- | --- |
+| `src/protocol/astm` | ASTM E1394 codec: records, delimiters, checksum, low-level frames |
+| `src/protocol/hl7` | HL7 v2 codec: segments, ORU/OML/ACK, MLLP framing |
+| `src/protocol/tcp` | Sessions ανά πρωτόκολλο, αποστολή με ACK/retry, command sender |
+| `src/runtime` | Ένα runtime ανά όργανο· listeners (server) ή reconnect loop (client) |
+| `src/services` | Ingest αποτελεσμάτων, παραγγελίες, CRUD οργάνων |
+| `src/db` | Pool, migration, repositories (PostgreSQL + in-memory) |
+| `src/api` | REST API |
+| `src/simulator` | Ψεύτικος αναλυτής (ASTM/HL7, server/client) |
+
+---
+
+## 2. Εγκατάσταση
+
+Απαιτείται **Node.js >= 20**.
+
+```powershell
+cd C:\Users\cosniko\Documents\vscode\weblab\medilab\astra
+npm install
+Copy-Item .env.example .env.local   # προαιρετικό — υπάρχει ήδη έτοιμο .env.local
+npm run migrate                     # CREATE SCHEMA/TABLE IF NOT EXISTS στο Neon
+npm run build
+npm start                           # REST API + TCP runtimes
+```
+
+### Ρυθμίσεις (`.env.local`)
+
+| Μεταβλητή | Default | Περιγραφή |
+| --- | --- | --- |
+| `ASTRA_DATABASE_URL` | — | Προαιρετικό. Αν λείπει, χρησιμοποιείται το `DATABASE_URL` από `../backend/.env.local`. |
+| `ASTRA_SCHEMA` | `astra` | Schema απομόνωσης στο ίδιο Neon database. |
+| `ASTRA_PORT` | `3310` | Θύρα REST API (δεν συγκρούεται με το `PORT` του medilab API). |
+| `ASTRA_API_KEY` | κενό | Αν οριστεί, απαιτείται header `x-api-key` σε όλα τα `/api/*` (εκτός `/api/health`). |
+| `ASTRA_AUTO_MIGRATE` | `true` | Migration στην εκκίνηση. |
+| `ASTRA_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error`. |
+| `ASTRA_ACK_TIMEOUT_MS` | `10000` | Timeout αναμονής ACK. |
+| `ASTRA_RECONNECT_MS` | `5000` | Επανασύνδεση σε client mode. |
+| `ASTRA_FRAME_SIZE` | `240` | Μέγιστο ASTM frame payload. |
+| `ASTRA_CHECKSUM` | `true` | ASTM checksum από προεπιλογή. |
+| `ASTRA_DEFAULT_PROFILE` | `generic` | `generic` ή `abbott-alinity`. |
+
+Αν δεν υπάρχει καθόλου database URL, το astra ξεκινά με **in-memory repositories**
+(demo/tests) και εκτυπώνει σχετική προειδοποίηση.
+
+---
+
+## 3. Μοντέλο δεδομένων (`astra` schema)
+
+| Πίνακας | Περιεχόμενο |
+| --- | --- |
+| `instruments` | Ρυθμίσεις αναλυτή: protocol, mode, host/port, profile, options (JSONB) |
+| `orders` | Παραγγελίες προς αναλυτή: sample id, tests (JSONB), status, control id |
+| `results` | Αποτελέσματα ανά εξέταση: value, unit, reference range, flags |
+| `messages` | Πλήρες log εισερχόμενων/εξερχόμενων μηνυμάτων (audit) — περιλαμβάνει και τα σήματα ελέγχου (`messageType = CONTROL`: `ENQ`, `ACK n`, `NAK n`, `EOT`, `FRAME n` για ASTM / `ACK AA` για HL7) |
+
+Ροή κατάστασης παραγγελίας: `pending → sent → completed` (ή `failed` με `error`).
+Όταν φτάσουν αποτελέσματα με `sampleId` που ταιριάζει σε ανοιχτή παραγγελία, η
+παραγγελία ολοκληρώνεται αυτόματα και τα αποτελέσματα συνδέονται με `order_id`.
+
+---
+
+## 4. Πρωτόκολλα
+
+### ASTM E1394
+
+- Low-level: `ENQ` → `ACK`, frames `STX FN … ETX [C1 C2] FN CR`, `EOT` → `ACK`,
+  frame numbers 1–7, checksum modulo 256, `NAK` για απόρριψη.
+- Records: `H` (header/delimiters), `P` (patient), `O` (order), `R` (result),
+  `C` (comment), `L` (terminator).
+- Διαχωριστικά: `|` field, `\` repeat, `^` component, `&` escape (από το `H` record).
+- Encoding: UTF-8 (υποστηρίζονται ελληνικοί χαρακτήρες στα ονόματα).
+- Αποστολή παραγγελίας: `H/P/O…/L` σε ένα ή περισσότερα frames, με ACK ανά frame.
+- Λήψη αποτελεσμάτων: συναρμολόγηση frames από `ENQ` έως `EOT`, parsing `P/O/R/C`.
+
+### HL7 v2.x over MLLP
+
+- Framing: `VT` + μήνυμα + `FS` + `CR`. Κάθε εισερχόμενο μήνυμα επιβεβαιώνεται
+  με `ACK` (`MSA|AA|<control id>`).
+- Αποτελέσματα: `ORU^R01` — `PID`, `OBR`, `OBX`, `NTE`.
+- Παραγγελίες: `OML^O21` (ρυθμίζεται με `options.orderMessageType`, π.χ. `ORM^O01`).
+- Απόρριψη από αναλυτή (`MSA|AE` ή `MSA|AR`) μετατρέπεται σε σφάλμα αποστολής.
+
+### Abbott Alinity profile
+
+Το profile `abbott-alinity` ενεργοποιεί τις γνωστές προεπιλογές της σειράς Alinity:
+
+- ASTM E1394 με **checksum ενεργό**, frame size 240, frame numbers 1–7.
+- HL7 **v2.5** με MLLP και προεπιλεγμένο order message `OML^O21`.
+- Ανεξάρτητα από το profile, κάθε όργανο μπορεί να παρακάμψει οποιαδήποτε ρύθμιση
+  μέσω `options` (π.χ. `checksum: false`, `orderMessageType: "ORM^O01"`).
+
+> Για πλήρη κάλυψη συγκεκριμένου firmware/model χρειάζεται το αντίστοιχο
+> **interface manual του κατασκευαστή** (sample id rules, χρήση πεδίων, optional
+> segments). Το codec είναι σχεδιασμένο ώστε αυτές οι διαφορές να προστίθενται ως
+> νέο profile χωρίς αλλαγή στον πυρήνα.
+
+---
+
+## 5. Server / Client mode
+
+```mermaid
+sequenceDiagram
+    participant LIS as astra (server mode)
+    participant A as Αναλυτής
+    A->>LIS: TCP connect
+    A->>LIS: ENQ
+    LIS-->>A: ACK
+    A->>LIS: STX frames (H/P/O/R/L)
+    LIS-->>A: ACK per frame
+    A->>LIS: EOT
+    LIS-->>A: ACK
+```
+
+- **server mode**: το astra ανοίγει TCP listener (`0.0.0.0:<port>` ή το `host` του
+  οργάνου) και δέχεται τη σύνδεση του αναλυτή. Ένας ενεργός αναλυτής ανά όργανο.
+- **client mode**: το astra συνδέεται στο `host:port` του αναλυτή και επανασυνδέεται
+  αυτόματα κάθε `reconnectMs`. Η ίδια session υποστηρίζει και αποστολή παραγγελίας
+  και λήψη αποτελεσμάτων (full-duplex στο ίδιο socket).
+
+---
+
+## 6. REST API
+
+| Method | Path | Περιγραφή |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health check |
+| `GET` | `/api/profiles` | Διαθέσιμα profiles |
+| `GET` | `/api/instruments` | Όργανα + runtime status |
+| `POST` | `/api/instruments` | Δημιουργία οργάνου |
+| `GET` | `/api/instruments/:id` | Ένα όργανο |
+| `PATCH` | `/api/instruments/:id` | Ενημέρωση (restart runtime) |
+| `DELETE` | `/api/instruments/:id` | Διαγραφή (stop runtime) |
+| `POST` | `/api/instruments/:id/restart` | Επανεκκίνηση σύνδεσης |
+| `GET` | `/api/orders` | Λίστα παραγγελιών (`instrumentId`, `status`, `limit`, `offset`) |
+| `POST` | `/api/orders` | Δημιουργία παραγγελίας (`send: true` για άμεση αποστολή) |
+| `GET` | `/api/orders/:id` | Μία παραγγελία |
+| `POST` | `/api/orders/:id/send` | Αποστολή στον αναλυτή |
+| `GET` | `/api/results` | Αποτελέσματα (`instrumentId`, `sampleId`) |
+| `GET` | `/api/messages` | Log μηνυμάτων |
+| `GET` | `/api/status` | Καταστάσεις TCP runtimes |
+
+### Παραδείγματα
+
+```powershell
+# Δημιουργία οργάνου (server mode, ASTM, Alinity profile)
+Invoke-RestMethod -Uri http://localhost:3310/api/instruments -Method Post `
+  -ContentType application/json -Body @'
+{
+  "code": "ALINITY-1",
+  "name": "Abbott Alinity c1",
+  "model": "Alinity c",
+  "protocol": "ASTM",
+  "mode": "server",
+  "host": "0.0.0.0",
+  "port": 5100,
+  "profile": "abbott-alinity",
+  "enabled": true
+}
+'@
+
+# Παραγγελία + άμεση αποστολή
+Invoke-RestMethod -Uri http://localhost:3310/api/orders -Method Post `
+  -ContentType application/json -Body @'
+{
+  "instrumentId": "<instrument-id>",
+  "orderCode": "ORD-1001",
+  "sampleId": "S-1001",
+  "priority": "R",
+  "patient": { "id": "P-1", "name": "ΠΑΠΑΔΟΠΟΥΛΟΣ ΓΙΩΡΓΟΣ" },
+  "tests": [
+    { "code": "GLU", "name": "Glucose" },
+    { "code": "HGB", "name": "Hemoglobin" }
+  ],
+  "send": true
+}
+'@
+
+# Αποτελέσματα ανά δείγμα
+Invoke-RestMethod "http://localhost:3310/api/results?sampleId=S-1001"
+```
+
+---
+
+## 7. Προσομοιωτής αναλυτή
+
+### Γραφικό περιβάλλον (web GUI)
+
+```powershell
+npm run simulator:gui            # http://localhost:3400
+npm run simulator:gui -- --start # αυτόματο Start μόλις ανοίξει
+```
+
+Στο GUI μπορείτε να αλλάζετε protocol/mode/host/port, sample/patient, εξετάσεις,
+checksum, repeat/interval και να πατάτε **Start / Send results / Stop**.
+Υπάρχει live log και ένδειξη κατάστασης (idle / listening / connected / error).
+Το log εμφανίζει **block-style** entries:
+
+- **ΑΠΟΣΤΟΛΗ** — το πλήρες μήνυμα που στέλνει ο simulator (ASTM/HL7 payload)
+- **ΣΗΜΑ** — `ENQ`, `ACK n`, `NAK n`, `EOT`, `FRAME n` (ASTM) ή `ACK AA` (HL7), με IN/OUT
+- **ΠΑΡΑΓΓΕΛΙΑ** — εισερχόμενη παραγγελία από το LIS, με το πλήρες payload
+
+Οι ρυθμίσεις εφαρμόζονται άμεσα· αν αλλάξει protocol/mode/host/port ενώ είναι
+συνδεδεμένος, η σύνδεση σταματά και χρειάζεται νέο Start.
+
+#### Χειροκίνητο payload & έτοιμα παραδείγματα
+
+Ενεργοποιώντας **«Χειροκίνητο payload»** το πεδίο *Payload προς αποστολή* ανοίγει και
+μπορείτε να γράψετε/επικολλήσετε ολόκληρο block:
+
+- **ASTM**: `H`, `P`, `O`, `R`, `C`, `L` records (LF μετατρέπεται αυτόματα σε CR)
+- **HL7**: πλήρες μήνυμα `MSH|...` (π.χ. `ORU^R01`)
+
+Το payload στέλνεται **αυτούσιο**, ανεξάρτητα από τα πεδία sample/patient/εξετάσεων.
+
+Έτοιμα παραδείγματα από το dropdown:
+
+| Preset | Περιεχόμενο |
+| --- | --- |
+| ASTM — βασικά αποτελέσματα | H/P/O + GLU, HGB |
+| ASTM — πολλά αποτελέσματα | 12 αποτελέσματα (πολλαπλά frames) |
+| HL7 ORU^R01 — βασικό | PID/OBR + 2 OBX + NTE |
+| HL7 ORU^R01 — κρίσιμη τιμή | OBX με flag `HH` και σχόλιο |
+
+Το **handshake** (ENQ/ACK/FRAME/EOT) ελέγχεται χωριστά και αφορά ASTM· αν το
+απενεργοποιήσετε, στέλνονται μόνο τα frames χωρίς ENQ/EOT.
+
+> Το protocol του simulator πρέπει να ταιριάζει με το protocol του οργάνου στο astra
+> (π.χ. HL7 payload σε όργανο ρυθμισμένο ως HL7).
+
+ Το GUI εξυπηρετείται από το ίδιο process με endpoints:
+
+| Method | Path | Περιγραφή |
+| --- | --- | --- |
+| `GET` | `/` | Η σελίδα του simulator |
+| `GET` | `/api/sim/status` | Κατάσταση + ρυθμίσεις |
+| `POST` | `/api/sim/config` | Ενημέρωση ρυθμίσεων |
+| `POST` | `/api/sim/start` | Έναρξη server/client σύνδεσης |
+| `POST` | `/api/sim/stop` | Τερματισμός σύνδεσης |
+| `POST` | `/api/sim/send` | Αποστολή αποτελεσμάτων |
+| `GET` | `/api/sim/log?since=<id>` | Live log (`lines` για όλα, `entries` μόνο για blocks σημάτων/μηνυμάτων) |
+
+### Headless (CLI)
+
+```powershell
+# Αναλυτής που ακούει σε TCP και στέλνει αποτελέσματα όταν συνδεθεί το LIS
+npm run simulator -- --protocol astm --mode server --port 5100 `
+  --sample S-1001 --patient P-1 --name "ΠΑΠΑΔΟΠΟΥΛΟΣ ΓΙΩΡΓΟΣ" `
+  --test "GLU=95:mg/dL:70,110" --test "HGB=17.2:g/dL:12,16:H"
+
+# Αναλυτής που συνδέεται σε LIS (client mode) και στέλνει HL7 ORU
+npm run simulator -- --protocol hl7 --mode client --host 127.0.0.1 --port 5101 `
+  --sample S-2001 --repeat 1
+```
+
+Ο simulator απαντά επίσης σε εισερχόμενες παραγγελίες (ACK), ώστε να δοκιμάζεται
+πλήρως και η κατεύθυνση LIS → αναλυτής.
+
+---
+
+## 8. Δοκιμές
+
+### Αυτόματη end-to-end δοκιμή (μία εντολή)
+
+```powershell
+npm run demo                 # build + API + ASTM/HL7 inbound + outbound order + έλεγχοι
+npm run demo -- -ResetData   # καθαρίζει πρώτα τα δεδομένα του astra schema
+npm run demo -- -NoBuild     # χωρίς rebuild
+npm run demo -- -Cleanup     # καθαρισμός δεδομένων στο τέλος
+```
+
+Το script:
+
+1. κάνει build και ξεκινά το API στο `:3310`,
+2. καθαρίζει τυχόν παλιά `DEMO-*` όργανα και διαλέγει ελεύθερες TCP ports (5300+),
+3. δημιουργεί όργανα ASTM/HL7 (server mode) και παραγγελίες,
+4. στέλνει αποτελέσματα μέσω του simulator και από τα δύο πρωτόκολλα,
+5. δοκιμάζει αποστολή παραγγελίας σε client mode,
+6. ελέγχει ότι οι παραγγελίες έγιναν `completed`/`sent` και ότι υπάρχουν αποτελέσματα,
+7. σταματά ό,τι ξεκίνησε (logs στο `astra/logs/`).
+
+### Χειροκίνητη δοκιμή
+
+```powershell
+# Terminal 1 — API
+npm start
+
+# Terminal 2 — αναλυτής που στέλνει αποτελέσματα (client του LIS)
+npm run simulator -- --protocol astm --mode client --host 127.0.0.1 --port 5100 `
+  --sample S-1 --test "GLU=95:mg/dL:70,110"
+
+# Terminal 3 — παραγγελία
+Invoke-RestMethod http://localhost:3310/api/orders -Method Post -ContentType application/json -Body @'
+{ "instrumentId": "<id>", "orderCode": "ORD-1", "sampleId": "S-1",
+  "tests": [{ "code": "GLU" }] }
+'@
+```
+
+Έλεγχος: `GET /api/status`, `GET /api/orders`, `GET /api/results`, `GET /api/messages`.
+
+### Unit / integration tests
+
+```powershell
+npm test            # Jest: codecs, TCP end-to-end, ingest, REST API
+npm run typecheck
+npm run build
+```
+
+### Καθαρισμός δεδομένων
+
+```powershell
+npm run reset       # TRUNCATE μόνο των astra.results/messages/orders/instruments
+```
+
+Καλύπτονται:
+
+- ASTM parsing/serialization, delimiters, reference ranges, frames + checksum.
+- HL7 ORU/OML/ACK, MLLP framing, 5-part test ids.
+- Πραγματικά TCP end-to-end και για τις δύο κατευθύνσεις και τα δύο πρωτόκολλα.
+- Matching αποτελεσμάτων με παραγγελίες, REST API validation/errors.
+
+---
+
+## 9. Λειτουργικές σημειώσεις
+
+- Κάθε όργανο έχει **μία ενεργή σύνδεση**. Νέα σύνδεση σε server mode τερματίζει την
+  προηγούμενη.
+- Όλα τα μηνύματα καταγράφονται στον πίνακα `messages` για audit/διάγνωση, μαζί με τα
+  σήματα ελέγχου. Η εγγραφή γίνεται σειριακά ώστε τα CONTROL events να διατηρούν τη
+  χρονική τους σειρά στο live log.
+- Σε client mode γίνεται αυτόματο reconnect με backoff (σταθερό `reconnectMs`).
+- Οι παραγγελίες δεν επαναλαμβάνονται αυτόματα· σε αποτυχία γίνονται `failed` με το
+  σφάλμα και μπορούν να ξανασταλούν με `POST /api/orders/:id/send`.
+- Το API είναι ανοιχτό μόνο αν δεν οριστεί `ASTRA_API_KEY`. Σε production ορίστε
+  κλειδί και firewall στα TCP ports των αναλυτών.
+
+## 10. Deployment (Render)
+
+Το astra είναι έτοιμο για **Render web service** (Node) μέσω του [render.yaml](/C:/Users/cosniko/Documents/vscode/weblab/medilab/astra/render.yaml):
+
+| Ρύθμιση | Τιμή |
+| --- | --- |
+| Repo | `https://github.com/weblabplus/astra` (branch `main`) |
+| Build | `npm ci && npm run build` |
+| Start | `npm start` |
+| Health check | `/health` |
+| Runtime | Node 20 |
+
+Απαιτούμενες μεταβλητές στο Render (Secret):
+
+- `ASTRA_DATABASE_URL` — Neon connection string (ίδιο project, schema `astra`)
+- `ASTRA_API_KEY` — κλειδί για τα `/api/*` (το ίδιο πρέπει να έχει το admin app)
+
+Προαιρετικά: `ASTRA_SCHEMA`, `ASTRA_LOG_LEVEL`, `ASTRA_DEFAULT_PROFILE`,
+`ASTRA_AUTO_MIGRATE`. Η θύρα δεσμεύεται από το `PORT` που δίνει το Render.
+
+> ⚠️ **TCP ingress:** Το Render εκθέτει μόνο HTTP(S). Οι TCP listeners των αναλυτών
+> (server mode) **δεν** είναι προσβάσιμοι από το internet μέσω Render. Σε cloud
+> deployment δουλεύει πλήρως το **client mode** (το astra συνδέεται εξερχόμενα στον
+> αναλυτή μέσω port forwarding/VPN) και το REST API. Για server mode χρειάζεται
+> host με δημόσια TCP ports (VM/on-prem) ή tunnel.
+
+## 11. Επόμενα βήματα
+
+- Εξειδικευμένα profiles ανά κατασκευαστή/firmware (βάσει interface manuals).
+- Υποστήριξη ASTM order queries / `Q` records και host query mode.
+- Mapping κωδικών αναλυτή → exam catalog / LOINC του medilab.
+- Προαιρετικό TLS / IP allow-list για τις TCP συνδέσεις.
+- Web UI παρακολούθησης (μπορεί να καταναλώσει το υπάρχον REST API).

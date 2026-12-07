@@ -1,0 +1,44 @@
+{
+  "name": "astra",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ASTRA - analyzer connectivity gateway (ASTM E1394 / HL7 v2 over TCP)",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
+    "start": "node dist/index.js",
+    "migrate": "ts-node --transpile-only src/db/migrate.ts",
+    "migrate:prod": "node dist/db/migrate.js",
+    "seed": "ts-node --transpile-only src/db/seed.ts",
+    "reset": "ts-node --transpile-only src/db/reset.ts",
+    "demo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo.ps1",
+    "simulator": "ts-node --transpile-only src/simulator/analyzer-simulator.ts",
+    "simulator:gui": "ts-node --transpile-only src/simulator/analyzer-simulator.ts --gui",
+    "test": "jest",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rimraf dist"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^17.4.2",
+    "express": "^4.19.2",
+    "pg": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^20.14.0",
+    "@types/pg": "^8.20.4",
+    "jest": "^29.7.0",
+    "rimraf": "^5.0.0",
+    "ts-jest": "^29.2.0",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

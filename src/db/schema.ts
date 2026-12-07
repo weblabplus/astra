@@ -1,0 +1,95 @@
+/**
+ * DDL για το αποκλειστικό schema του astra μέσα στο υπάρχον Neon database.
+ * Όλα είναι idempotent ώστε να μπορεί να τρέξει σε κάθε startup.
+ */
+export function schemaSql(schema: string): string {
+  return `
+CREATE SCHEMA IF NOT EXISTS ${schema};
+
+CREATE TABLE IF NOT EXISTS ${schema}.instruments (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code        text NOT NULL UNIQUE,
+  name        text NOT NULL,
+  model       text,
+  protocol    text NOT NULL CHECK (protocol IN ('ASTM', 'HL7')),
+  mode        text NOT NULL CHECK (mode IN ('server', 'client')),
+  host        text,
+  port        integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  profile     text NOT NULL DEFAULT 'generic',
+  enabled     boolean NOT NULL DEFAULT true,
+  options     jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ${schema}.orders (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  instrument_id uuid REFERENCES ${schema}.instruments(id) ON DELETE SET NULL,
+  order_code    text NOT NULL,
+  sample_id     text NOT NULL,
+  priority      text NOT NULL DEFAULT 'R' CHECK (priority IN ('R', 'S')),
+  patient       jsonb NOT NULL DEFAULT '{}'::jsonb,
+  tests         jsonb NOT NULL DEFAULT '[]'::jsonb,
+  status        text NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'sent', 'failed', 'completed')),
+  control_id    text,
+  error         text,
+  sent_at       timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS orders_instrument_sample_idx
+  ON ${schema}.orders (instrument_id, sample_id);
+CREATE INDEX IF NOT EXISTS orders_status_idx ON ${schema}.orders (status);
+
+CREATE TABLE IF NOT EXISTS ${schema}.messages (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  instrument_id uuid REFERENCES ${schema}.instruments(id) ON DELETE SET NULL,
+  direction     text NOT NULL CHECK (direction IN ('in', 'out')),
+  protocol      text NOT NULL,
+  mode          text,
+  message_type  text,
+  control_id    text,
+  status        text,
+  error         text,
+  payload       text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS messages_instrument_idx
+  ON ${schema}.messages (instrument_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ${schema}.results (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  instrument_id uuid REFERENCES ${schema}.instruments(id) ON DELETE SET NULL,
+  order_id      uuid REFERENCES ${schema}.orders(id) ON DELETE SET NULL,
+  message_id    uuid REFERENCES ${schema}.messages(id) ON DELETE SET NULL,
+  sample_id     text,
+  patient       jsonb NOT NULL DEFAULT '{}'::jsonb,
+  test_code     text NOT NULL,
+  test_name     text,
+  value         text,
+  numeric_value numeric,
+  unit          text,
+  ref_low       numeric,
+  ref_high      numeric,
+  abnormal_flag text,
+  status        text,
+  observed_at   timestamptz,
+  received_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS results_instrument_idx
+  ON ${schema}.results (instrument_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS results_sample_idx ON ${schema}.results (sample_id);
+CREATE INDEX IF NOT EXISTS results_order_idx ON ${schema}.results (order_id);
+`;
+}
+
+export function assertSafeSchemaName(schema: string): string {
+  if (!/^[a-z_][a-z0-9_]*$/.test(schema)) {
+    throw new Error(`Μη έγκυρο όνομα schema: "${schema}"`);
+  }
+  return schema;
+}

@@ -1,0 +1,41 @@
+# Render Blueprint — ASTRA analyzer gateway
+#
+# Δημιουργεί το web service `astra` (Node) και ρυθμίζει health check + env vars.
+# Τα μυστικά (DATABASE_URL, ASTRA_API_KEY) ορίζονται στο dashboard ως sync: false.
+services:
+  - type: web
+    name: astra
+    runtime: node
+    plan: starter
+    region: frankfurt
+    branch: main
+    repo: https://github.com/weblabplus/astra
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: NODE_ENV
+        value: production
+      - key: ASTRA_SCHEMA
+        value: astra
+      - key: ASTRA_AUTO_MIGRATE
+        value: "true"
+      - key: ASTRA_LOG_LEVEL
+        value: info
+      - key: ASTRA_DEFAULT_PROFILE
+        value: abbott-alinity
+      - key: ASTRA_CHECKSUM
+        value: "true"
+      - key: ASTRA_FRAME_SIZE
+        value: "240"
+      - key: ASTRA_ACK_TIMEOUT_MS
+        value: "10000"
+      - key: ASTRA_RECONNECT_MS
+        value: "5000"
+      - key: ASTRA_DATABASE_URL
+        sync: false
+      - key: ASTRA_API_KEY
+        sync: false

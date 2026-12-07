@@ -1,0 +1,188 @@
+import { NextFunction, Request, Response, Router } from 'express';
+import type { InstrumentInput, OrderRequest } from '../domain/types';
+import type { InstrumentService } from '../services/instrument.service';
+import { InstrumentError } from '../services/instrument.service';
+import { OrderError, OrderService } from '../services/order.service';
+import type { RuntimeManager } from '../runtime/runtime-manager';
+import type { MessageLogRepository, OrderRepository, ResultRepository } from '../domain/types';
+import { logger } from '../logger';
+
+export interface ApiDependencies {
+  instruments: InstrumentService;
+  orders: OrderService;
+  orderRepo: OrderRepository;
+  results: ResultRepository;
+  messages: MessageLogRepository;
+  runtime: RuntimeManager;
+}
+
+function asyncHandler(
+  fn: (req: Request, res: Response) => Promise<unknown>,
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    fn(req, res).catch(next);
+  };
+}
+
+function limitOf(value: unknown, fallback = 50): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 500) : fallback;
+}
+
+function offsetOf(value: unknown): number {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export function createApiRouter(deps: ApiDependencies): Router {
+  const router = Router();
+
+  router.get('/health', (_req, res) => {
+    res.json({ ok: true, service: 'astra', time: new Date().toISOString() });
+  });
+
+  router.get('/profiles', (_req, res) => {
+    res.json(deps.instruments.listProfiles());
+  });
+
+  // ── Instruments ────────────────────────────────────────────
+  router.get(
+    '/instruments',
+    asyncHandler(async (_req, res) => {
+      const list = await deps.instruments.list();
+      const statuses = new Map(deps.runtime.status().map((s) => [s.instrumentId, s]));
+      res.json(list.map((instrument) => ({ ...instrument, runtime: statuses.get(instrument.id) ?? null })));
+    }),
+  );
+
+  router.post(
+    '/instruments',
+    asyncHandler(async (req, res) => {
+      const created = await deps.instruments.create(req.body as InstrumentInput);
+      res.status(201).json(created);
+    }),
+  );
+
+  router.get(
+    '/instruments/:id',
+    asyncHandler(async (req, res) => {
+      const instrument = await deps.instruments.get(req.params.id);
+      res.json({ ...instrument, runtime: deps.runtime.status(instrument.id)[0] ?? null });
+    }),
+  );
+
+  router.patch(
+    '/instruments/:id',
+    asyncHandler(async (req, res) => {
+      const updated = await deps.instruments.update(req.params.id, req.body as Partial<InstrumentInput>);
+      res.json(updated);
+    }),
+  );
+
+  router.delete(
+    '/instruments/:id',
+    asyncHandler(async (req, res) => {
+      await deps.instruments.remove(req.params.id);
+      res.status(204).send();
+    }),
+  );
+
+  router.post(
+    '/instruments/:id/restart',
+    asyncHandler(async (req, res) => {
+      await deps.instruments.restart(req.params.id);
+      res.json({ ok: true, runtime: deps.runtime.status(req.params.id)[0] ?? null });
+    }),
+  );
+
+  // ── Orders ─────────────────────────────────────────────────
+  router.get(
+    '/orders',
+    asyncHandler(async (req, res) => {
+      const rows = await deps.orderRepo.list({
+        instrumentId: typeof req.query.instrumentId === 'string' ? req.query.instrumentId : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+        limit: limitOf(req.query.limit),
+        offset: offsetOf(req.query.offset),
+      });
+      res.json(rows);
+    }),
+  );
+
+  router.post(
+    '/orders',
+    asyncHandler(async (req, res) => {
+      const body = req.body as OrderRequest & { instrumentId?: string; send?: boolean };
+      if (!body.instrumentId) throw new OrderError(400, 'Απαιτείται instrumentId');
+      const order = await deps.orders.create(body.instrumentId, body, body.send === true);
+      res.status(201).json(order);
+    }),
+  );
+
+  router.get(
+    '/orders/:id',
+    asyncHandler(async (req, res) => {
+      const order = await deps.orderRepo.get(req.params.id);
+      if (!order) throw new OrderError(404, `Δεν βρέθηκε παραγγελία με id ${req.params.id}`);
+      res.json(order);
+    }),
+  );
+
+  router.post(
+    '/orders/:id/send',
+    asyncHandler(async (req, res) => {
+      res.json(await deps.orders.send(req.params.id));
+    }),
+  );
+
+  // ── Results / messages ─────────────────────────────────────
+  router.get(
+    '/results',
+    asyncHandler(async (req, res) => {
+      res.json(
+        await deps.results.list({
+          instrumentId: typeof req.query.instrumentId === 'string' ? req.query.instrumentId : undefined,
+          sampleId: typeof req.query.sampleId === 'string' ? req.query.sampleId : undefined,
+          limit: limitOf(req.query.limit),
+          offset: offsetOf(req.query.offset),
+        }),
+      );
+    }),
+  );
+
+  router.get(
+    '/messages',
+    asyncHandler(async (req, res) => {
+      res.json(
+        await deps.messages.list({
+          instrumentId: typeof req.query.instrumentId === 'string' ? req.query.instrumentId : undefined,
+          limit: limitOf(req.query.limit),
+          offset: offsetOf(req.query.offset),
+        }),
+      );
+    }),
+  );
+
+  router.get(
+    '/status',
+    asyncHandler(async (_req, res) => {
+      res.json(deps.runtime.status());
+    }),
+  );
+
+  return router;
+}
+
+export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  if (err instanceof InstrumentError || err instanceof OrderError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  if (err instanceof SyntaxError && 'body' in (err as object)) {
+    res.status(400).json({ error: 'Μη έγκυρο JSON body' });
+    return;
+  }
+  const message = err instanceof Error ? err.message : 'Εσωτερικό σφάλμα';
+  logger.error('[api] unhandled error', err);
+  res.status(500).json({ error: message });
+}

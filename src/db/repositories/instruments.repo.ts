@@ -1,0 +1,136 @@
+import type {
+  InstrumentConfig,
+  InstrumentInput,
+  InstrumentOptions,
+  InstrumentRepository,
+  Protocol,
+  ConnectionMode,
+} from '../../domain/types';
+import { getPool, query, table } from '../pool';
+import { defaultOptions } from '../../instruments/profiles';
+
+interface InstrumentRow {
+  id: string;
+  code: string;
+  name: string;
+  model: string | null;
+  protocol: Protocol;
+  mode: ConnectionMode;
+  host: string | null;
+  port: number;
+  profile: string;
+  enabled: boolean;
+  options: Partial<InstrumentOptions> | null;
+}
+
+function toConfig(row: InstrumentRow): InstrumentConfig {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    model: row.model,
+    protocol: row.protocol,
+    mode: row.mode,
+    host: row.host,
+    port: row.port,
+    profile: row.profile,
+    enabled: row.enabled,
+    options: { ...defaultOptions(row.protocol, row.profile), ...(row.options ?? {}) },
+  };
+}
+
+export class PgInstrumentRepository implements InstrumentRepository {
+  async list(): Promise<InstrumentConfig[]> {
+    const rows = await query<InstrumentRow>(
+      `SELECT * FROM ${table('instruments')} ORDER BY code ASC`,
+    );
+    return rows.map(toConfig);
+  }
+
+  async get(id: string): Promise<InstrumentConfig | null> {
+    const rows = await query<InstrumentRow>(
+      `SELECT * FROM ${table('instruments')} WHERE id = $1`,
+      [id],
+    );
+    return rows[0] ? toConfig(rows[0]) : null;
+  }
+
+  async getByCode(code: string): Promise<InstrumentConfig | null> {
+    const rows = await query<InstrumentRow>(
+      `SELECT * FROM ${table('instruments')} WHERE code = $1`,
+      [code],
+    );
+    return rows[0] ? toConfig(rows[0]) : null;
+  }
+
+  async create(input: InstrumentInput): Promise<InstrumentConfig> {
+    const profile = input.profile ?? 'generic';
+    const options = { ...defaultOptions(input.protocol, profile), ...(input.options ?? {}) };
+    const rows = await query<InstrumentRow>(
+      `INSERT INTO ${table('instruments')}
+         (code, name, model, protocol, mode, host, port, profile, enabled, options)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+       RETURNING *`,
+      [
+        input.code,
+        input.name,
+        input.model ?? null,
+        input.protocol,
+        input.mode,
+        input.host ?? null,
+        input.port,
+        profile,
+        input.enabled ?? true,
+        JSON.stringify(options),
+      ],
+    );
+    return toConfig(rows[0]);
+  }
+
+  async update(id: string, input: Partial<InstrumentInput>): Promise<InstrumentConfig | null> {
+    const existing = await this.get(id);
+    if (!existing) return null;
+
+    const protocol = input.protocol ?? existing.protocol;
+    const profile = input.profile ?? existing.profile;
+    const options: InstrumentOptions = {
+      ...defaultOptions(protocol, profile),
+      ...existing.options,
+      ...(input.options ?? {}),
+    };
+
+    const rows = await query<InstrumentRow>(
+      `UPDATE ${table('instruments')}
+          SET name = $2,
+              model = $3,
+              protocol = $4,
+              mode = $5,
+              host = $6,
+              port = $7,
+              profile = $8,
+              enabled = $9,
+              options = $10::jsonb,
+              updated_at = now()
+        WHERE id = $1
+        RETURNING *`,
+      [
+        id,
+        input.name ?? existing.name,
+        input.model ?? existing.model,
+        protocol,
+        input.mode ?? existing.mode,
+        input.host ?? existing.host,
+        input.port ?? existing.port,
+        profile,
+        input.enabled ?? existing.enabled,
+        JSON.stringify(options),
+      ],
+    );
+    return rows[0] ? toConfig(rows[0]) : null;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const result = await getPool().query(`DELETE FROM ${table('instruments')} WHERE id = $1`, [id]);
+    return (result.rowCount ?? 0) > 0;
+  }
+}
