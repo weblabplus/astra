@@ -119,7 +119,11 @@ async function runHeadless(settings: SimulatorSettings): Promise<void> {
     await engine.waitForConnected();
     const result = await engine.send();
     engine.stop();
-    if (!result.ok) process.exitCode = 1;
+    if (!result.ok) {
+      const hint = engine.lastHint();
+      console.error(`[simulator] ✗ ${result.error}${hint ? `\n[simulator] → ${hint}` : ''}`);
+      process.exitCode = 1;
+    }
     return;
   }
 

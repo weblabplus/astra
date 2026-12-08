@@ -10,10 +10,12 @@ import {
   wrapMllp,
 } from '../hl7/hl7-codec';
 import { BaseSession, Deferred, SendResult } from './session';
+import { logger } from '../../logger';
 
 export class Hl7Session extends BaseSession {
   private pendingAcks = new Map<string, Deferred<string>>();
   private pendingQueue: Array<Deferred<string>> = [];
+  private protocolWarned = false;
 
   constructor(socket: Socket, instrument: InstrumentConfig) {
     super(socket, instrument);
@@ -26,6 +28,12 @@ export class Hl7Session extends BaseSession {
 
   private drain(): void {
     for (;;) {
+      // ASTM control bytes (ENQ/STX) σε HL7 listener → ο peer δεν θα πάρει MSA.
+      if (this.buffer.length > 0 && (this.buffer[0] === 0x05 || this.buffer[0] === 0x02)) {
+        this.reportProtocolMismatch();
+        return;
+      }
+
       const result = readMllpFrame(this.buffer);
       if (!result) return;
 
@@ -76,8 +84,7 @@ export class Hl7Session extends BaseSession {
   }
 
   /** Καταγραφή σήματος ελέγχου HL7 (ACK). */
-  private logSignal(direction: 'in' | 'out', signal: string): void {
-    this.emit('log', {
+  private logSignal(direction: 'in' | 'out', signal: string): void {    this.emit('log', {
       instrumentId: this.instrument.id,
       direction,
       protocol: 'HL7',
@@ -87,6 +94,33 @@ export class Hl7Session extends BaseSession {
       status: 'ok',
       payload: signal,
     });
+  }
+
+  /**
+   * Ο peer στέλνει ASTM σε listener ρυθμισμένο ως HL7. Χωρίς αυτό, το μήνυμα
+   * χάνεται σιωπηλά και ο αποστολέας παίρνει timeout.
+   */
+  private reportProtocolMismatch(): void {
+    this.buffer = Buffer.alloc(0);
+    if (this.protocolWarned) return;
+    this.protocolWarned = true;
+
+    const detail =
+      `Λήφθηκε ASTM traffic στον HL7 listener ${this.instrument.code}. ` +
+      `Άλλαξε το protocol του οργάνου σε ASTM (ή σύνδεσε τον αναλυτή στην ASTM port).`;
+
+    this.emit('log', {
+      instrumentId: this.instrument.id,
+      direction: 'in',
+      protocol: 'HL7',
+      mode: this.instrument.mode,
+      messageType: 'PROTOCOL',
+      controlId: null,
+      status: 'error',
+      error: 'Protocol mismatch',
+      payload: detail,
+    });
+    logger.warn(`[${this.instrument.code}] ${detail}`);
   }
 
   private resolveAck(message: ReturnType<typeof parseHl7Message>): void {    const msa = message.segments.find((s) => s.id === 'MSA');

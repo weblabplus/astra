@@ -456,11 +456,28 @@ export class SimulatorEngine {
     } catch (err) {
       const message = (err as Error).message;
       this.lastError = message;
-      this.log('error', `Αποστολή απέτυχε: ${message}`);
+      const hint = this.hintForError(message);
+      this.log('error', `Αποστολή απέτυχε: ${message}${hint ? ` — ${hint}` : ''}`);
       return { ok: false, error: message };
     } finally {
       this.sending = false;
     }
+  }
+
+  /** Υπόδειξη όταν το timeout προέρχεται από λάθος protocol/port. */
+  private hintForError(message: string): string | null {
+    if (!/timeout/i.test(message)) return null;
+    const protocol = this.settings.protocol;
+    const other = protocol === 'HL7' ? 'ASTM' : 'HL7';
+    return (
+      `Το όργανο στο astra πρέπει να είναι ${protocol} στην port ${this.settings.port}. ` +
+      `Αν συνδέθηκες σε ${other} listener, άλλαξε protocol ή port.`
+    );
+  }
+
+  /** Τελευταία υπόδειξη για το CLI. */
+  lastHint(): string | null {
+    return this.lastError ? this.hintForError(this.lastError) : null;
   }
 
   private attach(socket: Socket): void {

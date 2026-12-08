@@ -337,7 +337,14 @@ npm run typecheck
 npm run build
 ```
 
-### Καθαρισμός δεδομένων
+### Αντιμετώπιση προβλημάτων
+
+| Σύμπτωμα | Αιτία / λύση |
+| --- | --- |
+| `HL7 ACK: timeout` ή `ASTM ENQ: timeout` | Σύνδεση σε listener **άλλου πρωτοκόλλου** (π.χ. HL7 σε port οργάνου ρυθμισμένου ASTM). Το astra καταγράφει `PROTOCOL / Protocol mismatch` στο live log. Άλλαξε protocol ή port. |
+| Σύνδεση γίνεται αλλά δεν φτάνει τίποτα | Λάθος port (π.χ. port του GUI/simulator αντί του listener) ή firewall/tunnel. |
+| `state: error` + `EADDRINUSE` | Άλλη διεργασία κρατά την port. |
+| Μέσω ngrok βλέπεις peer `127.0.0.1` | Αναμενόμενο: το astra βλέπει τον ngrok agent. Ρύθμισε allow-list/tunnel, όχι IP αναλυτή. |
 
 ```powershell
 npm run reset       # TRUNCATE μόνο των astra.results/messages/orders/instruments

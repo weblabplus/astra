@@ -12,6 +12,7 @@ import {
 } from '../astm/astm-codec';
 import { buildOrderText } from '../../instruments/profiles';
 import { BaseSession, Deferred, SendResult } from './session';
+import { logger } from '../../logger';
 
 interface PendingControl {
   deferred: Deferred<number>;
@@ -25,6 +26,7 @@ export class AstmSession extends BaseSession {
   private receiving = false;
   private receivedText = '';
   private pendingControl: PendingControl | null = null;
+  private protocolWarned = false;
 
   constructor(socket: Socket, instrument: InstrumentConfig) {
     super(socket, instrument);
@@ -38,6 +40,12 @@ export class AstmSession extends BaseSession {
   private drain(): void {
     while (this.buffer.length > 0) {
       const byte = this.buffer[0];
+
+      // MLLP (HL7) σε ASTM listener → κανένα ACK, ο peer περιμένει HL7 MSA.
+      if (byte === 0x0b || this.buffer.slice(0, 4).toString('ascii') === 'MSH|') {
+        this.reportProtocolMismatch();
+        return;
+      }
 
       if (byte === ASTM.ENQ) {
         this.buffer = this.buffer.subarray(1);
@@ -133,6 +141,33 @@ export class AstmSession extends BaseSession {
       status: 'ok',
       payload: signal,
     });
+  }
+
+  /**
+   * Ο peer στέλνει HL7/MLLP σε listener ρυθμισμένο ως ASTM. Χωρίς αυτό, το
+   * μήνυμα χάνεται σιωπηλά και ο αποστολέας παίρνει timeout.
+   */
+  private reportProtocolMismatch(): void {
+    this.buffer = Buffer.alloc(0);
+    if (this.protocolWarned) return;
+    this.protocolWarned = true;
+
+    const detail =
+      `Λήφθηκε HL7/MLLP traffic στον ASTM listener ${this.instrument.code}. ` +
+      `Άλλαξε το protocol του οργάνου σε HL7 (ή σύνδεσε τον αναλυτή στην HL7 port).`;
+
+    this.emit('log', {
+      instrumentId: this.instrument.id,
+      direction: 'in',
+      protocol: 'ASTM',
+      mode: this.instrument.mode,
+      messageType: 'PROTOCOL',
+      controlId: null,
+      status: 'error',
+      error: 'Protocol mismatch',
+      payload: detail,
+    });
+    logger.warn(`[${this.instrument.code}] ${detail}`);
   }
 
   private waitForControl(label: string): Promise<number> {
