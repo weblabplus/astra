@@ -15,7 +15,6 @@ export interface BarcodeExam {
 export interface BarcodeReferral {
   barcode: string;
   referralId: string | null;
-  visitId: string | null;
   patient: PatientRef;
   doctorLegacyUid: string | null;
   referralDate: string | null;
@@ -46,27 +45,20 @@ export async function findReferralByBarcode(barcode: string): Promise<BarcodeRef
     referral_data: Record<string, unknown> | null;
     patient_data: Record<string, unknown> | null;
     exam_date: string | null;
-    visit_id: string | null;
-    visit_barcode: string | null;
   }>(
     `SELECT e.id                              AS exam_id,
             e.data                            AS exam_data,
             r.id                              AS referral_id,
             r.data                            AS referral_data,
             p.data                            AS patient_data,
-            coalesce(e.data->>'examDate', r.data->>'referralDate') AS exam_date,
-            v.id                              AS visit_id,
-            v.data->>'sampleBarcode'          AS visit_barcode
+            coalesce(e.data->>'examDate', r.data->>'referralDate') AS exam_date
        FROM public.exams e
        LEFT JOIN public.referrals r ON r.id = e.referral_id
        LEFT JOIN public.patients p ON p.id = e.patient_id
-       LEFT JOIN public.visits v ON v.id = e.visit_id
       WHERE e.id = $1
          OR e.referral_id = $1
-         OR e.visit_id = $1
          OR e.data->>'barcode' = $1
          OR r.data->>'barcode' = $1
-         OR v.data->>'sampleBarcode' = $1
       ORDER BY e.created_at ASC NULLS LAST`,
     [code],
   );
@@ -108,7 +100,6 @@ export async function findReferralByBarcode(barcode: string): Promise<BarcodeRef
   return {
     barcode: code,
     referralId: first.referral_id ?? null,
-    visitId: first.visit_id ?? null,
     patient,
     doctorLegacyUid:
       (first.referral_data?.doctorId as string | undefined) ??
