@@ -8,15 +8,24 @@ import { PgMessageLogRepository } from './db/repositories/messages.repo';
 import { PgOrderRepository } from './db/repositories/orders.repo';
 import { PgResultRepository } from './db/repositories/results.repo';
 import {
+  PgExamCatalogRepository,
+  PgHealthUnitRepository,
+  PgWorklistRepository,
+} from './db/repositories/exams.repo';
+import {
+  MemoryExamCatalogRepository,
+  MemoryHealthUnitRepository,
   MemoryInstrumentRepository,
   MemoryMessageLogRepository,
   MemoryOrderRepository,
   MemoryResultRepository,
+  MemoryWorklistRepository,
 } from './db/memory';
 import { RuntimeManager } from './runtime/runtime-manager';
 import { IngestService } from './services/ingest.service';
 import { InstrumentService } from './services/instrument.service';
 import { OrderService } from './services/order.service';
+import { ExamRoutingService } from './services/exam-routing.service';
 import { logger } from './logger';
 import { ApiDependencies } from './api/routes';
 
@@ -30,11 +39,17 @@ export interface AstraApp {
 function buildRepositories() {
   if (!env.databaseUrl) {
     logger.warn('DATABASE_URL δεν έχει οριστεί — χρήση in-memory repositories (μόνο για demo/tests).');
+    const orders = new MemoryOrderRepository();
+    const catalog = new MemoryExamCatalogRepository();
+    const units = new MemoryHealthUnitRepository(catalog);
     return {
       instruments: new MemoryInstrumentRepository(),
-      orders: new MemoryOrderRepository(),
+      orders,
       results: new MemoryResultRepository(),
       messages: new MemoryMessageLogRepository(),
+      exams: catalog,
+      units,
+      worklist: new MemoryWorklistRepository(units, orders, catalog),
       persistent: false,
     };
   }
@@ -43,6 +58,9 @@ function buildRepositories() {
     orders: new PgOrderRepository(),
     results: new PgResultRepository(),
     messages: new PgMessageLogRepository(),
+    exams: new PgExamCatalogRepository(),
+    units: new PgHealthUnitRepository(),
+    worklist: new PgWorklistRepository(),
     persistent: true,
   };
 }
@@ -53,7 +71,8 @@ export async function startAstra(options: { port?: number; startRuntimes?: boole
   }
 
   const repos = buildRepositories();
-  const ingest = new IngestService(repos.orders, repos.results, repos.messages);
+  const routing = new ExamRoutingService(repos.units, repos.exams, repos.worklist, repos.orders);
+  const ingest = new IngestService(repos.orders, repos.results, repos.messages, routing);
   const runtime = new RuntimeManager(repos.instruments, ingest);
 
   const instruments = new InstrumentService(repos.instruments, runtime);
@@ -66,6 +85,9 @@ export async function startAstra(options: { port?: number; startRuntimes?: boole
     results: repos.results,
     messages: repos.messages,
     runtime,
+    units: repos.units,
+    exams: repos.exams,
+    routing,
   };
 
   if (options.startRuntimes !== false) {

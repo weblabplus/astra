@@ -20,6 +20,7 @@ export function makeInstrument(
     enabled: overrides.enabled ?? true,
     allowedIps: overrides.allowedIps ?? [],
     publicEndpoint: overrides.publicEndpoint ?? null,
+    healthUnitId: overrides.healthUnitId ?? null,
     options: { ...defaultOptions(protocol, profile), ...(overrides.options ?? {}) },
   };
 }

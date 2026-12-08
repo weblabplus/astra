@@ -92,6 +92,69 @@ CREATE INDEX IF NOT EXISTS results_instrument_idx
   ON ${schema}.results (instrument_id, received_at DESC);
 CREATE INDEX IF NOT EXISTS results_sample_idx ON ${schema}.results (sample_id);
 CREATE INDEX IF NOT EXISTS results_order_idx ON ${schema}.results (order_id);
+
+-- ─────────────────────────────────────────────────────────────
+-- Μονάδες υγείας / ιατρεία (αντιστοιχία με neon_auth."user")
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS ${schema}.health_units (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id     uuid UNIQUE,                 -- neon_auth."user"."id"
+  code        text NOT NULL UNIQUE,        -- σύντομος κωδικός μονάδας
+  name        text NOT NULL,
+  active      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- ─────────────────────────────────────────────────────────────
+-- Πίνακας σύνδεσης εξετάσεων: exam ↔ LOINC ↔ κωδικός αναλυτή
+-- Είναι το «master» mapping που οδηγεί τόσο το worklist προς τον
+-- αναλυτή όσο και την επιστροφή αποτελεσμάτων στις παραμέτρους.
+-- ─────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS ${schema}.exam_mappings (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  exam_code       text NOT NULL,           -- εσωτερικός κωδικός εξέτασης (π.χ. ΗΔΙΚΑ)
+  exam_name       text NOT NULL,
+  loinc_code      text NOT NULL,           -- κλειδί σύνδεσης
+  analyzer_code   text,                    -- κωδικός όπως τον στέλνει ο αναλυτής
+  analyzer_name   text,
+  unit            text,                    -- μονάδα μέτρησης
+  ref_low         numeric,
+  ref_high        numeric,
+  specimen        text,
+  active          boolean NOT NULL DEFAULT true,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (exam_code, loinc_code)
+);
+
+CREATE INDEX IF NOT EXISTS exam_mappings_loinc_idx ON ${schema}.exam_mappings (loinc_code);
+CREATE INDEX IF NOT EXISTS exam_mappings_analyzer_idx ON ${schema}.exam_mappings (analyzer_code);
+
+-- Εξετάσεις που είναι διαθέσιμες ανά μονάδα (τι μπορεί να εκτελέσει/ζητήσει)
+CREATE TABLE IF NOT EXISTS ${schema}.unit_exams (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  unit_id         uuid NOT NULL REFERENCES ${schema}.health_units(id) ON DELETE CASCADE,
+  exam_mapping_id uuid NOT NULL REFERENCES ${schema}.exam_mappings(id) ON DELETE CASCADE,
+  active          boolean NOT NULL DEFAULT true,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (unit_id, exam_mapping_id)
+);
+
+CREATE INDEX IF NOT EXISTS unit_exams_unit_idx ON ${schema}.unit_exams (unit_id);
+
+-- Σύνδεση αναλυτή → μονάδα υγείας
+ALTER TABLE ${schema}.instruments
+  ADD COLUMN IF NOT EXISTS health_unit_id uuid REFERENCES ${schema}.health_units(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS instruments_unit_idx ON ${schema}.instruments (health_unit_id);
+
+-- Αποτελέσματα: προορισμός στην μονάδα/παράμετρο (μέσω LOINC)
+ALTER TABLE ${schema}.results ADD COLUMN IF NOT EXISTS unit_id uuid;
+ALTER TABLE ${schema}.results ADD COLUMN IF NOT EXISTS exam_code text;
+ALTER TABLE ${schema}.results ADD COLUMN IF NOT EXISTS exam_name text;
+ALTER TABLE ${schema}.results ADD COLUMN IF NOT EXISTS loinc_code text;
+ALTER TABLE ${schema}.results ADD COLUMN IF NOT EXISTS parameter_name text;
+CREATE INDEX IF NOT EXISTS results_unit_loinc_idx ON ${schema}.results (unit_id, loinc_code);
 `;
 }
 

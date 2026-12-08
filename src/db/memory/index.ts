@@ -1,5 +1,11 @@
 import { randomUUID } from 'crypto';
 import type {
+  ExamCatalogRepository,
+  ExamMapping,
+  ExamMappingInput,
+  HealthUnit,
+  HealthUnitInput,
+  HealthUnitRepository,
   InboundResultMessage,
   InstrumentConfig,
   InstrumentInput,
@@ -8,8 +14,10 @@ import type {
   MessageLogRepository,
   OrderRecord,
   OrderRepository,
+  Priority,
   ResultRecord,
   ResultRepository,
+  UnitExam,
 } from '../../domain/types';
 import { defaultOptions } from '../../instruments/profiles';
 
@@ -46,6 +54,7 @@ export class MemoryInstrumentRepository implements InstrumentRepository {
       enabled: input.enabled ?? true,
       allowedIps: Array.isArray(input.allowedIps) ? [...input.allowedIps] : [],
       publicEndpoint: input.publicEndpoint?.trim() || null,
+      healthUnitId: input.healthUnitId ?? null,
       options: { ...defaultOptions(input.protocol, profile), ...(input.options ?? {}) },
     };
     this.items.set(config.id, config);
@@ -67,6 +76,7 @@ export class MemoryInstrumentRepository implements InstrumentRepository {
         input.publicEndpoint !== undefined
           ? input.publicEndpoint?.trim() || null
           : existing.publicEndpoint,
+      healthUnitId: input.healthUnitId !== undefined ? input.healthUnitId : existing.healthUnitId,
       options: { ...existing.options, ...(input.options ?? {}) },
     };
     this.items.set(id, updated);
@@ -235,5 +245,200 @@ export class MemoryMessageLogRepository implements MessageLogRepository {
   /** Επιστρέφει το id του πιο πρόσφατου μηνύματος (tests). */
   lastId(): string | null {
     return this.items.length ? this.items[this.items.length - 1].id : null;
+  }
+}
+
+export class MemoryExamCatalogRepository implements ExamCatalogRepository {
+  readonly items: ExamMapping[] = [];
+
+  async list(filter: { query?: string; limit?: number; offset?: number } = {}): Promise<ExamMapping[]> {
+    const term = filter.query?.trim().toLowerCase();
+    return this.items
+      .filter((exam) =>
+        !term
+          ? true
+          : [exam.examCode, exam.examName, exam.loincCode, exam.analyzerCode ?? '']
+              .join(' ')
+              .toLowerCase()
+              .includes(term),
+      )
+      .sort((a, b) => a.examCode.localeCompare(b.examCode))
+      .slice(filter.offset ?? 0, (filter.offset ?? 0) + (filter.limit ?? 200));
+  }
+
+  async get(id: string): Promise<ExamMapping | null> {
+    return this.items.find((exam) => exam.id === id) ?? null;
+  }
+
+  async upsert(input: ExamMappingInput): Promise<ExamMapping> {
+    const existing = this.items.find(
+      (exam) => exam.examCode === input.examCode && exam.loincCode === input.loincCode,
+    );
+    const record: ExamMapping = {
+      id: existing?.id ?? randomUUID(),
+      examCode: input.examCode,
+      examName: input.examName,
+      loincCode: input.loincCode,
+      analyzerCode: input.analyzerCode ?? null,
+      analyzerName: input.analyzerName ?? null,
+      unit: input.unit ?? null,
+      refLow: input.refLow ?? null,
+      refHigh: input.refHigh ?? null,
+      specimen: input.specimen ?? null,
+      active: input.active ?? true,
+    };
+    if (existing) this.items.splice(this.items.indexOf(existing), 1, record);
+    else this.items.push(record);
+    return record;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const index = this.items.findIndex((exam) => exam.id === id);
+    if (index === -1) return false;
+    this.items.splice(index, 1);
+    return true;
+  }
+
+  async findByLoinc(loincCode: string): Promise<ExamMapping[]> {
+    return this.items.filter((exam) => exam.active && exam.loincCode === loincCode);
+  }
+
+  async findByAnalyzerCode(code: string): Promise<ExamMapping[]> {
+    const key = code.toUpperCase();
+    return this.items.filter(
+      (exam) =>
+        exam.active &&
+        ((exam.analyzerCode ?? '').toUpperCase() === key || exam.examCode.toUpperCase() === key),
+    );
+  }
+}
+
+export class MemoryHealthUnitRepository implements HealthUnitRepository {
+  readonly units: HealthUnit[] = [];
+  readonly exams: Array<{ id: string; unitId: string; examMappingId: string; active: boolean }> = [];
+
+  constructor(private readonly catalog: MemoryExamCatalogRepository = new MemoryExamCatalogRepository()) {}
+
+  async list(): Promise<HealthUnit[]> {
+    return [...this.units].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async get(id: string): Promise<HealthUnit | null> {
+    return this.units.find((unit) => unit.id === id) ?? null;
+  }
+
+  async getByUserId(userId: string): Promise<HealthUnit | null> {
+    return this.units.find((unit) => unit.userId === userId) ?? null;
+  }
+
+  async create(input: HealthUnitInput): Promise<HealthUnit> {
+    const record: HealthUnit = {
+      id: randomUUID(),
+      userId: input.userId ?? null,
+      code: input.code,
+      name: input.name,
+      active: input.active ?? true,
+    };
+    this.units.push(record);
+    return record;
+  }
+
+  async update(id: string, input: Partial<HealthUnitInput>): Promise<HealthUnit | null> {
+    const unit = this.units.find((item) => item.id === id);
+    if (!unit) return null;
+    Object.assign(unit, {
+      code: input.code ?? unit.code,
+      name: input.name ?? unit.name,
+      active: input.active ?? unit.active,
+      userId: input.userId ?? unit.userId,
+    });
+    return unit;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const index = this.units.findIndex((unit) => unit.id === id);
+    if (index === -1) return false;
+    this.units.splice(index, 1);
+    for (let i = this.exams.length - 1; i >= 0; i--) {
+      if (this.exams[i].unitId === id) this.exams.splice(i, 1);
+    }
+    return true;
+  }
+
+  async listExams(unitId: string): Promise<UnitExam[]> {
+    const result: UnitExam[] = [];
+    for (const link of this.exams.filter((item) => item.unitId === unitId)) {
+      const exam = await this.catalog.get(link.examMappingId);
+      if (exam) result.push({ id: link.id, unitId, active: link.active, exam });
+    }
+    return result;
+  }
+
+  async addExam(unitId: string, examMappingId: string): Promise<UnitExam> {
+    const exam = await this.catalog.get(examMappingId);
+    if (!exam) throw new Error(`Δεν βρέθηκε εξέταση με id ${examMappingId}`);
+    let link = this.exams.find((item) => item.unitId === unitId && item.examMappingId === examMappingId);
+    if (!link) {
+      link = { id: randomUUID(), unitId, examMappingId, active: true };
+      this.exams.push(link);
+    } else {
+      link.active = true;
+    }
+    return { id: link.id, unitId, active: link.active, exam };
+  }
+
+  async removeExam(unitId: string, examMappingId: string): Promise<boolean> {
+    const index = this.exams.findIndex(
+      (item) => item.unitId === unitId && item.examMappingId === examMappingId,
+    );
+    if (index === -1) return false;
+    this.exams.splice(index, 1);
+    return true;
+  }
+}
+
+export class MemoryWorklistRepository {
+  constructor(
+    private readonly units: MemoryHealthUnitRepository,
+    private readonly orders: MemoryOrderRepository,
+    private readonly catalog?: MemoryExamCatalogRepository,
+  ) {}
+
+  async pendingForUnit(unitId: string, instrumentId: string) {
+    const unit = await this.units.get(unitId);
+    if (!unit) return [];
+    const unitExams = (await this.units.listExams(unitId)).filter((entry) => entry.active);
+    const orders = await this.orders.list({ instrumentId, limit: 500 });
+    const rows: Array<Record<string, unknown>> = [];
+
+    for (const order of orders) {
+      if (order.status !== 'pending' && order.status !== 'sent') continue;
+      for (const exam of unitExams) {
+        const requested = order.tests.some(
+          (test) =>
+            test.code.toUpperCase() === exam.exam.examCode.toUpperCase() ||
+            (test.loinc ?? '').toUpperCase() === exam.exam.loincCode.toUpperCase() ||
+            (exam.exam.analyzerCode ?? '').toUpperCase() === test.code.toUpperCase(),
+        );
+        if (!requested) continue;
+        rows.push({
+          order_code: order.orderCode,
+          sample_id: order.sampleId,
+          priority: order.priority as Priority,
+          patient: order.patient,
+          unit_id: unit.id,
+          unit_code: unit.code,
+          unit_name: unit.name,
+          exam_code: exam.exam.examCode,
+          exam_name: exam.exam.examName,
+          loinc_code: exam.exam.loincCode,
+          analyzer_code: exam.exam.analyzerCode,
+          unit_of_measure: exam.exam.unit,
+          ref_low: exam.exam.refLow === null ? null : String(exam.exam.refLow),
+          ref_high: exam.exam.refHigh === null ? null : String(exam.exam.refHigh),
+        });
+      }
+    }
+    return rows as never;
   }
 }

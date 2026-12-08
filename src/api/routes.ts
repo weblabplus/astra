@@ -1,5 +1,14 @@
 import { NextFunction, Request, Response, Router } from 'express';
-import type { InstrumentConfig, InstrumentInput, OrderRequest } from '../domain/types';import type { InstrumentService } from '../services/instrument.service';
+import type {
+  ExamCatalogRepository,
+  ExamMappingInput,
+  HealthUnitInput,
+  HealthUnitRepository,
+  InstrumentConfig,
+  InstrumentInput,
+  OrderRequest,
+} from '../domain/types';
+import type { ExamRoutingService } from '../services/exam-routing.service';import type { InstrumentService } from '../services/instrument.service';
 import { InstrumentError } from '../services/instrument.service';
 import { OrderError, OrderService } from '../services/order.service';
 import type { RuntimeManager } from '../runtime/runtime-manager';
@@ -14,6 +23,9 @@ export interface ApiDependencies {
   results: ResultRepository;
   messages: MessageLogRepository;
   runtime: RuntimeManager;
+  units: HealthUnitRepository;
+  exams: ExamCatalogRepository;
+  routing: ExamRoutingService;
 }
 
 function asyncHandler(
@@ -137,6 +149,121 @@ export function createApiRouter(deps: ApiDependencies): Router {
     asyncHandler(async (req, res) => {
       await deps.instruments.restart(req.params.id);
       res.json({ ok: true, runtime: deps.runtime.status(req.params.id)[0] ?? null });
+    }),
+  );
+
+  // ── Μονάδες υγείας & πίνακας σύνδεσης εξετάσεων ───────────
+  router.get(
+    '/units',
+    asyncHandler(async (_req, res) => {
+      const units = await deps.units.list();
+      res.json(
+        await Promise.all(
+          units.map(async (unit) => ({
+            ...unit,
+            examCount: (await deps.units.listExams(unit.id)).filter((exam) => exam.active).length,
+          })),
+        ),
+      );
+    }),
+  );
+
+  router.post(
+    '/units',
+    asyncHandler(async (req, res) => {
+      const input = req.body as HealthUnitInput;
+      if (!input?.code?.trim() || !input?.name?.trim()) {
+        throw new OrderError(400, 'Απαιτούνται code και name για τη μονάδα');
+      }
+      res.status(201).json(await deps.units.create(input));
+    }),
+  );
+
+  router.patch(
+    '/units/:id',
+    asyncHandler(async (req, res) => {
+      const updated = await deps.units.update(req.params.id, req.body as Partial<HealthUnitInput>);
+      if (!updated) throw new OrderError(404, `Δεν βρέθηκε μονάδα με id ${req.params.id}`);
+      res.json(updated);
+    }),
+  );
+
+  router.delete(
+    '/units/:id',
+    asyncHandler(async (req, res) => {
+      const removed = await deps.units.remove(req.params.id);
+      if (!removed) throw new OrderError(404, `Δεν βρέθηκε μονάδα με id ${req.params.id}`);
+      res.status(204).send();
+    }),
+  );
+
+  /** Εξετάσεις που έχει διαθέσιμες η μονάδα (με LOINC + κωδικό αναλυτή). */
+  router.get(
+    '/units/:id/exams',
+    asyncHandler(async (req, res) => {
+      res.json(await deps.units.listExams(req.params.id));
+    }),
+  );
+
+  router.post(
+    '/units/:id/exams',
+    asyncHandler(async (req, res) => {
+      const { examMappingId } = req.body as { examMappingId?: string };
+      if (!examMappingId) throw new OrderError(400, 'Απαιτείται examMappingId');
+      res.status(201).json(await deps.units.addExam(req.params.id, examMappingId));
+    }),
+  );
+
+  router.delete(
+    '/units/:id/exams/:examMappingId',
+    asyncHandler(async (req, res) => {
+      const removed = await deps.units.removeExam(req.params.id, req.params.examMappingId);
+      if (!removed) throw new OrderError(404, 'Η εξέταση δεν ανήκει στη μονάδα');
+      res.status(204).send();
+    }),
+  );
+
+  /** Πίνακας σύνδεσης εξετάσεων (exam ↔ LOINC ↔ κωδικός αναλυτή). */
+  router.get(
+    '/exam-mappings',
+    asyncHandler(async (req, res) => {
+      res.json(
+        await deps.exams.list({
+          query: typeof req.query.query === 'string' ? req.query.query : undefined,
+          limit: limitOf(req.query.limit, 200),
+          offset: offsetOf(req.query.offset),
+        }),
+      );
+    }),
+  );
+
+  router.post(
+    '/exam-mappings',
+    asyncHandler(async (req, res) => {
+      const input = req.body as ExamMappingInput;
+      if (!input?.examCode?.trim() || !input?.examName?.trim() || !input?.loincCode?.trim()) {
+        throw new OrderError(400, 'Απαιτούνται examCode, examName και loincCode');
+      }
+      res.status(201).json(await deps.exams.upsert(input));
+    }),
+  );
+
+  router.delete(
+    '/exam-mappings/:id',
+    asyncHandler(async (req, res) => {
+      const removed = await deps.exams.remove(req.params.id);
+      if (!removed) throw new OrderError(404, `Δεν βρέθηκε εξέταση με id ${req.params.id}`);
+      res.status(204).send();
+    }),
+  );
+
+  /** Εξετάσεις που πρέπει να φορτωθούν στον αναλυτή, με βάση τη μονάδα του. */
+  router.get(
+    '/instruments/:id/worklist',
+    asyncHandler(async (req, res) => {
+      const instrument = await deps.instruments.get(req.params.id);
+      const items = await deps.routing.worklist(instrument);
+      res.json({ instrument: instrument.code, unitId: instrument.healthUnitId, items });
     }),
   );
 

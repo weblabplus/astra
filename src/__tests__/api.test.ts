@@ -2,27 +2,37 @@ import { AddressInfo } from 'net';
 import { createServer, Server } from 'http';
 import { createApp } from '../api/server';
 import {
+  MemoryExamCatalogRepository,
+  MemoryHealthUnitRepository,
   MemoryInstrumentRepository,
   MemoryMessageLogRepository,
   MemoryOrderRepository,
   MemoryResultRepository,
+  MemoryWorklistRepository,
 } from '../db/memory';
 import { IngestService } from '../services/ingest.service';
 import { InstrumentService } from '../services/instrument.service';
 import { OrderService } from '../services/order.service';
+import { ExamRoutingService } from '../services/exam-routing.service';
 import { RuntimeManager } from '../runtime/runtime-manager';
 
 describe('REST API', () => {
   let server: Server;
   let baseUrl: string;
   let runtime: RuntimeManager;
+  let catalog: MemoryExamCatalogRepository;
+  let units: MemoryHealthUnitRepository;
 
   beforeAll(async () => {
     const instruments = new MemoryInstrumentRepository();
     const orders = new MemoryOrderRepository();
     const results = new MemoryResultRepository();
     const messages = new MemoryMessageLogRepository();
-    const ingest = new IngestService(orders, results, messages);
+    catalog = new MemoryExamCatalogRepository();
+    units = new MemoryHealthUnitRepository(catalog);
+    const worklist = new MemoryWorklistRepository(units, orders, catalog);
+    const routing = new ExamRoutingService(units, catalog, worklist, orders);
+    const ingest = new IngestService(orders, results, messages, routing);
     runtime = new RuntimeManager(instruments, ingest);
 
     const deps = {
@@ -32,6 +42,9 @@ describe('REST API', () => {
       results,
       messages,
       runtime,
+      units,
+      exams: catalog,
+      routing,
     };
 
     const app = createApp(deps);

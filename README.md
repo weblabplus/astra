@@ -82,8 +82,38 @@ npm start                           # REST API + TCP runtimes
 | --- | --- |
 | `instruments` | Ρυθμίσεις αναλυτή: protocol, mode, host/port, profile, options (JSONB) |
 | `orders` | Παραγγελίες προς αναλυτή: sample id, tests (JSONB), status, control id |
-| `results` | Αποτελέσματα ανά εξέταση: value, unit, reference range, flags |
-| `messages` | Πλήρες log εισερχόμενων/εξερχόμενων μηνυμάτων (audit) — περιλαμβάνει και τα σήματα ελέγχου (`messageType = CONTROL`: `ENQ`, `ACK n`, `NAK n`, `EOT`, `FRAME n` για ASTM / `ACK AA` για HL7) |
+| `results` | Αποτελέσματα ανά εξέταση: value, unit, reference range, flags + `unit_id`/`exam_code`/`loinc_code` |
+| `messages` | Πλήρες log εισερχόμενων/εξερχόμενων μηνυμάτων (audit) |
+| **`health_units`** | Μονάδες υγείας / ιατρεία (`user_id` ↔ `neon_auth."user"."id"`) |
+| **`exam_mappings`** | **Πίνακας σύνδεσης εξετάσεων**: `exam_code ↔ loinc_code ↔ analyzer_code` (+ μονάδα, όρια) |
+| **`unit_exams`** | Ποιες εξετάσεις (`exam_mappings`) είναι διαθέσιμες σε κάθε μονάδα |
+
+### Ροή εξετάσεων ανά μονάδα
+
+```mermaid
+flowchart LR
+  ANA["Αναλυτής"] -->|"σύνδεση / αίτημα"| RT["InstrumentRuntime"]
+  RT --> WL["ExamRoutingService.worklist()"]
+  WL --> UE["unit_exams (μονάδα)"]
+  UE --> EM["exam_mappings (LOINC)"]
+  EM -->|"φορτώνονται"| ANA
+  ANA -->|"ORU / R records"| ING["IngestService"]
+  ING --> RS["ExamRoutingService.resolveResults()"]
+  RS -->|"LOINC → exam/παράμετρος"| RES[("results + unit_id/exam_code/loinc_code")]
+```
+
+1. **Φόρτωση**: `GET /api/instruments/:id/worklist` επιστρέφει τις εκκρεμείς εξετάσεις
+   **της μονάδας του αναλυτή** (μέσω `unit_exams` → `exam_mappings`), με `loinc_code`
+   και `analyzer_code`. Αν δεν υπάρχουν παραγγελίες, επιστρέφεται ο κατάλογος της μονάδας.
+2. **Αποτελέσματα**: κάθε αποτέλεσμα αντιστοιχίζεται με σειρά προτεραιότητας
+   **LOINC του μηνύματος** (HL7 `OBX-3.3 = LN`, ASTM `R-3` 5ο component `LN`) →
+   `analyzer_code` → `exam_code`, **μόνο** σε εξετάσεις που ανήκουν στη μονάδα.
+   Τα μη αντιστοιχισμένα αποθηκεύονται με `loinc_code` αλλά χωρίς `exam_code`.
+3. Ο αναλυτής χωρίς `health_unit_id` λειτουργεί όπως πριν (χωρίς φιλτράρισμα).
+
+Βασικές εξετάσεις (26) γεμίζουν αυτόματα στο `exam_mappings` κατά το migration·
+οι υπόλοιπες προστίθενται με `POST /api/exam-mappings` ή από το admin
+(**Μονάδες υγείας** → προσθήκη από τον κατάλογο).
 
 Ροή κατάστασης παραγγελίας: `pending → sent → completed` (ή `failed` με `error`).
 Όταν φτάσουν αποτελέσματα με `sampleId` που ταιριάζει σε ανοιχτή παραγγελία, η
@@ -170,6 +200,13 @@ sequenceDiagram
 | `GET` | `/api/results` | Αποτελέσματα (`instrumentId`, `sampleId`) |
 | `GET` | `/api/messages` | Log μηνυμάτων |
 | `GET` | `/api/status` | Καταστάσεις TCP runtimes |
+| `GET` | `/api/units` | Μονάδες υγείας (+ πλήθος εξετάσεων) |
+| `POST` | `/api/units` | Δημιουργία μονάδας (`code`, `name`) |
+| `PATCH/DELETE` | `/api/units/:id` | Ενημέρωση / διαγραφή μονάδας |
+| `GET/POST` | `/api/units/:id/exams` | Εξετάσεις μονάδας / προσθήκη (`examMappingId`) |
+| `DELETE` | `/api/units/:id/exams/:mappingId` | Αφαίρεση εξέτασης από μονάδα |
+| `GET/POST` | `/api/exam-mappings` | Πίνακας σύνδεσης εξετάσεων (exam ↔ LOINC ↔ analyzer) |
+| `GET` | `/api/instruments/:id/worklist` | Εξετάσεις προς φόρτωση στον αναλυτή |
 
 ### Παραδείγματα
 

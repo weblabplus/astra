@@ -19,6 +19,8 @@ export interface TestRequest {
 export interface NormalizedResult {
   testCode: string;
   testName?: string;
+  /** LOINC κωδικός (HL7 OBX-3.3 / ASTM R-3.5) ή από το mapping. */
+  loincCode?: string;
   value: string;
   numericValue?: number;
   unit?: string;
@@ -75,6 +77,8 @@ export interface InstrumentConfig {
   allowedIps: string[];
   /** Endpoint που χρησιμοποιούν οι αναλυτές (π.χ. `lab.example.com:5310` ή ngrok). */
   publicEndpoint: string | null;
+  /** Μονάδα υγείας / ιατρείο στο οποίο ανήκει ο αναλυτής. */
+  healthUnitId: string | null;
   options: InstrumentOptions;
 }
 
@@ -90,6 +94,7 @@ export interface InstrumentInput {
   enabled?: boolean;
   allowedIps?: string[];
   publicEndpoint?: string | null;
+  healthUnitId?: string | null;
   options?: Partial<InstrumentOptions>;
 }
 
@@ -127,6 +132,102 @@ export interface ResultRecord {
   status: string | null;
   observedAt: string | null;
   receivedAt: string;
+  /** Προορισμός στην μονάδα (μέσω LOINC mapping). */
+  unitId?: string | null;
+  examCode?: string | null;
+  examName?: string | null;
+  loincCode?: string | null;
+  parameterName?: string | null;
+}
+
+// ── Μονάδες υγείας & πίνακας σύνδεσης εξετάσεων ──────────────
+
+export interface HealthUnit {
+  id: string;
+  userId: string | null;
+  code: string;
+  name: string;
+  active: boolean;
+}
+
+export interface HealthUnitInput {
+  userId?: string | null;
+  code: string;
+  name: string;
+  active?: boolean;
+}
+
+export interface ExamMapping {
+  id: string;
+  examCode: string;
+  examName: string;
+  loincCode: string;
+  analyzerCode: string | null;
+  analyzerName: string | null;
+  unit: string | null;
+  refLow: number | null;
+  refHigh: number | null;
+  specimen: string | null;
+  active: boolean;
+}
+
+export interface ExamMappingInput {
+  examCode: string;
+  examName: string;
+  loincCode: string;
+  analyzerCode?: string | null;
+  analyzerName?: string | null;
+  unit?: string | null;
+  refLow?: number | null;
+  refHigh?: number | null;
+  specimen?: string | null;
+  active?: boolean;
+}
+
+export interface UnitExam {
+  id: string;
+  unitId: string;
+  active: boolean;
+  exam: ExamMapping;
+}
+
+/** Εξετάσεις που πρέπει να φορτωθούν στον αναλυτή για μια μονάδα. */
+export interface AnalyzerWorklistItem {
+  unitId: string;
+  unitCode: string;
+  unitName: string;
+  orderCode: string;
+  sampleId: string;
+  priority: Priority;
+  patient: PatientRef;
+  examCode: string;
+  examName: string;
+  loincCode: string;
+  analyzerCode: string | null;
+  unitOfMeasure: string | null;
+  refLow: number | null;
+  refHigh: number | null;
+}
+
+export interface ExamCatalogRepository {
+  list(filter?: { query?: string; limit?: number; offset?: number }): Promise<ExamMapping[]>;
+  get(id: string): Promise<ExamMapping | null>;
+  upsert(input: ExamMappingInput): Promise<ExamMapping>;
+  remove(id: string): Promise<boolean>;
+  findByLoinc(loincCode: string): Promise<ExamMapping[]>;
+  findByAnalyzerCode(code: string): Promise<ExamMapping[]>;
+}
+
+export interface HealthUnitRepository {
+  list(): Promise<HealthUnit[]>;
+  get(id: string): Promise<HealthUnit | null>;
+  getByUserId(userId: string): Promise<HealthUnit | null>;
+  create(input: HealthUnitInput): Promise<HealthUnit>;
+  update(id: string, input: Partial<HealthUnitInput>): Promise<HealthUnit | null>;
+  remove(id: string): Promise<boolean>;
+  listExams(unitId: string): Promise<UnitExam[]>;
+  addExam(unitId: string, examMappingId: string): Promise<UnitExam>;
+  removeExam(unitId: string, examMappingId: string): Promise<boolean>;
 }
 
 export interface MessageLogEntry {

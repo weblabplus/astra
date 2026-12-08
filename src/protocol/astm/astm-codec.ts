@@ -159,13 +159,15 @@ function parsePatientName(value: string | undefined, d: AstmDelimiters): string 
   return parts.join(' ');
 }
 
-function parseTestId(value: string | undefined, d: AstmDelimiters): { code: string; name?: string } {
+function parseTestId(value: string | undefined, d: AstmDelimiters): { code: string; name?: string; loinc?: string } {
   const parts = components(value, d).map((p) => p.trim());
-  // Συνήθης μορφή: ^^^CODE^NAME (universal test id)
+  // Συνήθης μορφή: ^^^CODE^NAME[^SYSTEM] — SYSTEM 'LN' σημαίνει LOINC.
   const nonEmpty = parts.filter((p) => p.length > 0);
   if (nonEmpty.length === 0) return { code: '' };
+  const system = parts[4]?.toUpperCase();
+  const loinc = system === 'LN' && parts[3] ? parts[3] : undefined;
   if (parts.length >= 5) {
-    return { code: parts[3] || nonEmpty[0], name: parts[4] || undefined };
+    return { code: parts[3] || nonEmpty[0], name: parts[4] || undefined, loinc };
   }
   return { code: nonEmpty[0], name: nonEmpty[1] };
 }
@@ -209,6 +211,7 @@ export function parseAstmMessage(raw: string): AstmMessage {
         message.results.push({
           testCode: testId.code,
           testName: testId.name,
+          loincCode: testId.loinc,
           value,
           numericValue: parseNumber(value),
           unit: f[4]?.trim() || undefined,

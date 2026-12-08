@@ -167,13 +167,20 @@ function parsePatientName(value: string | undefined, d: Hl7Delimiters): string |
 }
 
 /** Υποστηρίζει τόσο `CODE^NAME` όσο και `^^^CODE^NAME^SYSTEM`. */
-function parseHl7TestId(value: string | undefined, d: Hl7Delimiters): { code: string; name?: string } {
+function parseHl7TestId(
+  value: string | undefined,
+  d: Hl7Delimiters,
+): { code: string; name?: string; loinc?: string } {
   if (!value) return { code: '' };
   const parts = value.split(d.component).map((p) => p.trim());
   if (parts.length >= 4 && parts.slice(0, 3).every((p) => p === '')) {
-    return { code: parts[3], name: parts[4] || undefined };
+    return { code: parts[3], name: parts[4] || undefined, loinc: parts[5] || undefined };
   }
-  return { code: parts[0] || '', name: parts[1] || undefined };
+  const code = parts[0] || '';
+  const name = parts[1] || undefined;
+  const system = (parts[2] || '').toUpperCase();
+  const loinc = system === 'LN' ? code : undefined;
+  return { code, name, loinc };
 }
 
 function parseReferenceRange(value: string | undefined, d: Hl7Delimiters): { low?: number; high?: number } {
@@ -225,6 +232,7 @@ export function parseHl7Results(raw: string): ParsedOru {
         parsed.results.push({
           testCode,
           testName,
+          loincCode: testId.loinc,
           value,
           numericValue: parseNumber(value),
           unit: units,

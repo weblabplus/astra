@@ -24,6 +24,11 @@ interface ResultRow {
   status: string | null;
   observed_at: Date | null;
   received_at: Date;
+  unit_id?: string | null;
+  exam_code?: string | null;
+  exam_name?: string | null;
+  loinc_code?: string | null;
+  parameter_name?: string | null;
 }
 
 function toRecord(row: ResultRow): ResultRecord {
@@ -46,6 +51,11 @@ function toRecord(row: ResultRow): ResultRecord {
     status: row.status,
     observedAt: row.observed_at?.toISOString() ?? null,
     receivedAt: row.received_at.toISOString(),
+    unitId: row.unit_id ?? null,
+    examCode: row.exam_code ?? null,
+    examName: row.exam_name ?? null,
+    loincCode: row.loinc_code ?? null,
+    parameterName: row.parameter_name ?? null,
   };
 }
 
@@ -64,8 +74,10 @@ export class PgResultRepository implements ResultRepository {
         const { rows } = await client.query<ResultRow>(
           `INSERT INTO ${table('results')}
              (instrument_id, order_id, message_id, sample_id, patient, test_code, test_name,
-              value, numeric_value, unit, ref_low, ref_high, abnormal_flag, status, observed_at)
-           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+              value, numeric_value, unit, ref_low, ref_high, abnormal_flag, status, observed_at,
+              unit_id, exam_code, exam_name, loinc_code, parameter_name)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                   $16, $17, $18, $19, $20)
            RETURNING *`,
           [
             instrumentId,
@@ -83,6 +95,11 @@ export class PgResultRepository implements ResultRepository {
             result.abnormalFlag ?? null,
             result.status ?? null,
             result.observedAt ?? message.receivedAt,
+            (result as { unitId?: string | null }).unitId ?? null,
+            (result as { examCode?: string | null }).examCode ?? null,
+            (result as { examName?: string | null }).examName ?? null,
+            (result as { loincCode?: string | null }).loincCode ?? null,
+            (result as { parameterName?: string | null }).parameterName ?? null,
           ],
         );
         saved.push(toRecord(rows[0]));
