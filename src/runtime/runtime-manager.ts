@@ -3,6 +3,7 @@ import type { SendResult } from '../protocol/tcp/session';
 import type { IngestService } from '../services/ingest.service';
 import { logger } from '../logger';
 import { InstrumentRuntime, RuntimeStatus } from './instrument-runtime';
+import type { BarcodeQueryService } from '../services/barcode-query.service';
 
 /** Διαχειρίζεται όλα τα ενεργά instrument runtimes της διεργασίας. */
 export class RuntimeManager {
@@ -11,6 +12,7 @@ export class RuntimeManager {
   constructor(
     private readonly instruments: InstrumentRepository,
     private readonly ingest: IngestService,
+    private readonly queryService?: BarcodeQueryService,
   ) {}
 
   async startAll(): Promise<void> {
@@ -23,7 +25,7 @@ export class RuntimeManager {
   private startInstrument(instrument: InstrumentConfig): void {
     const existing = this.runtimes.get(instrument.id);
     if (existing) existing.stop();
-    const runtime = new InstrumentRuntime(instrument, this.ingest);
+    const runtime = new InstrumentRuntime(instrument, this.ingest, this.queryService);
     this.runtimes.set(instrument.id, runtime);
     try {
       runtime.start();

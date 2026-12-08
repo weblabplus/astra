@@ -14,6 +14,7 @@ import { IngestService } from '../services/ingest.service';
 import { InstrumentService } from '../services/instrument.service';
 import { OrderService } from '../services/order.service';
 import { ExamRoutingService } from '../services/exam-routing.service';
+import { BarcodeQueryService } from '../services/barcode-query.service';
 import { RuntimeManager } from '../runtime/runtime-manager';
 
 describe('REST API', () => {
@@ -32,6 +33,7 @@ describe('REST API', () => {
     units = new MemoryHealthUnitRepository(catalog);
     const worklist = new MemoryWorklistRepository(units, orders, catalog);
     const routing = new ExamRoutingService(units, catalog, worklist, orders);
+    const barcodeQuery = new BarcodeQueryService(units, catalog, async () => null);
     const ingest = new IngestService(orders, results, messages, routing);
     runtime = new RuntimeManager(instruments, ingest);
 
@@ -45,6 +47,7 @@ describe('REST API', () => {
       units,
       exams: catalog,
       routing,
+      barcodeQuery,
     };
 
     const app = createApp(deps);

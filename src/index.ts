@@ -27,6 +27,7 @@ import { IngestService } from './services/ingest.service';
 import { InstrumentService } from './services/instrument.service';
 import { OrderService } from './services/order.service';
 import { ExamRoutingService } from './services/exam-routing.service';
+import { BarcodeQueryService } from './services/barcode-query.service';
 import { logger } from './logger';
 import { ApiDependencies } from './api/routes';
 
@@ -73,8 +74,9 @@ export async function startAstra(options: { port?: number; startRuntimes?: boole
 
   const repos = buildRepositories();
   const routing = new ExamRoutingService(repos.units, repos.exams, repos.worklist, repos.orders);
+  const barcodeQuery = new BarcodeQueryService(repos.units, repos.exams);
   const ingest = new IngestService(repos.orders, repos.results, repos.messages, routing);
-  const runtime = new RuntimeManager(repos.instruments, ingest);
+  const runtime = new RuntimeManager(repos.instruments, ingest, barcodeQuery);
 
   const instruments = new InstrumentService(repos.instruments, runtime);
   const orders = new OrderService(repos.orders, repos.instruments, runtime);
@@ -90,6 +92,7 @@ export async function startAstra(options: { port?: number; startRuntimes?: boole
     exams: repos.exams,
     routing,
     listUsers: repos.persistent ? listDirectoryUsers : undefined,
+    barcodeQuery,
   };
 
   if (options.startRuntimes !== false) {

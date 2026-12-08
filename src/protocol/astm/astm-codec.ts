@@ -38,6 +38,8 @@ export interface AstmMessage {
   sampleId?: string;
   orderCode?: string;
   controlId?: string;
+  /** Barcode από Q record (host query). */
+  queryBarcode?: string;
   results: NormalizedResult[];
   raw: string;
 }
@@ -232,6 +234,13 @@ export function parseAstmMessage(raw: string): AstmMessage {
           status: f[8]?.trim() || undefined,
           observedAt: astmDateToIso(f[12] || f[11]),
         });
+        break;
+      }
+      case 'Q': {
+        // Host query: Q|seq|^<barcode> — ζητά τις εξετάσεις για το δείγμα.
+        const candidate = (f[3] || f[2] || '').trim();
+        const cleaned = candidate.replace(/^\^+/, '').trim();
+        if (cleaned) message.queryBarcode = cleaned;
         break;
       }
       case 'C': {

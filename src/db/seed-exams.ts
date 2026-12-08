@@ -35,6 +35,7 @@ export const BASIC_EXAMS: BasicExam[] = [
   { examCode: 'ALP', examName: 'Αλκαλική φωσφατάση (ALP)', loincCode: '6768-6', analyzerCode: 'ALP', unit: 'U/L', refLow: 40, refHigh: 130, specimen: 'Ορός' },
   { examCode: 'TBIL', examName: 'Ολική χολερυθρίνη (Total bilirubin)', loincCode: '1975-2', analyzerCode: 'TBIL', unit: 'mg/dL', refLow: 0.2, refHigh: 1.2, specimen: 'Ορός' },
   { examCode: 'ALB', examName: 'Αλβουμίνη (Albumin)', loincCode: '1751-7', analyzerCode: 'ALB', unit: 'g/dL', refLow: 3.5, refHigh: 5.2, specimen: 'Ορός' },
+  { examCode: 'ALB', examName: 'Αλβουμίνη ορού (Albumin serum)', loincCode: '103577-3', analyzerCode: 'ALB', unit: 'g/dL', refLow: 3.5, refHigh: 5.2, specimen: 'Ορός' },
   { examCode: 'TP', examName: 'Ολική πρωτεΐνη (Total protein)', loincCode: '2885-2', analyzerCode: 'TP', unit: 'g/dL', refLow: 6, refHigh: 8.3, specimen: 'Ορός' },
   { examCode: 'CK', examName: 'Κρεατινική κινάση (CK)', loincCode: '2157-6', analyzerCode: 'CK', unit: 'U/L', refLow: 30, refHigh: 200, specimen: 'Ορός' },
   { examCode: 'LDH', examName: 'LDH', loincCode: '2532-0', analyzerCode: 'LDH', unit: 'U/L', refLow: 120, refHigh: 246, specimen: 'Ορός' },

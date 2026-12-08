@@ -4,6 +4,9 @@ import { createSession } from '../instruments/factory';
 import type { AnalyzerSession, SendResult } from '../protocol/tcp/session';
 import { makeAllowListChecker } from '../protocol/tcp/ip-allow-list';
 import type { IngestService } from '../services/ingest.service';
+import type { BarcodeQueryService } from '../services/barcode-query.service';
+import type { BarcodeQueryExam } from '../domain/types';
+type BarcodeQueryExamItem = BarcodeQueryExam;
 import { env } from '../config/env';
 import { logger, truncate } from '../logger';
 
@@ -46,6 +49,7 @@ export class InstrumentRuntime {
   constructor(
     readonly instrument: InstrumentConfig,
     private readonly ingest: IngestService,
+    private readonly queryService?: BarcodeQueryService,
   ) {}
 
   status(): RuntimeStatus {
@@ -149,7 +153,7 @@ export class InstrumentRuntime {
     // Ένας ενεργός αναλυτής ανά όργανο — τερματισμός παλιάς σύνδεσης.
     if (this.session) this.session.close();
 
-    const session = createSession(socket, this.instrument);
+    const session = createSession(socket, this.instrument, this.sessionHooks());
     this.attach(session);
     this.setState('connected');
   }
@@ -183,7 +187,7 @@ export class InstrumentRuntime {
       socket.off('error', onError);
       this.peer = `${socket.remoteAddress ?? host}:${socket.remotePort ?? port}`;
       logger.info(`[${this.instrument.code}] συνδέθηκε στο ${this.peer}`);
-      const session = createSession(socket, this.instrument);
+      const session = createSession(socket, this.instrument, this.sessionHooks());
       this.attach(session);
       this.setState('connected');
     });
@@ -194,9 +198,7 @@ export class InstrumentRuntime {
   }
 
   private attach(session: AnalyzerSession): void {
-    this.session = session;
-
-    session.on('results', (message) => {
+    this.session = session;    session.on('results', (message) => {
       this.ingest.handleResults(this.instrument, message).catch((err) => {
         logger.error(`[${this.instrument.code}] αποτυχία αποθήκευσης αποτελεσμάτων`, err);
       });
@@ -242,6 +244,28 @@ export class InstrumentRuntime {
       if (!this.stopped) this.startClient();
     }, delay);
     this.reconnectTimer.unref();
+  }
+
+  /** Hooks για host query (Q record) — απαντά με τις εξετάσεις του barcode. */
+  private sessionHooks() {
+    return {
+      onQuery: async (barcode: string) => {
+        if (!this.queryService) return null;
+        const result = await this.queryService.resolve(this.instrument, barcode);
+        if (!result) return null;
+        return {
+          sampleId: result.barcode,
+          patient: result.patient,
+          tests: result.exams.map((exam: BarcodeQueryExamItem) => ({
+            code: exam.analyzerCode ?? exam.loincCode ?? exam.examId,
+            name: exam.examName,
+            unit: exam.unit ?? undefined,
+            refLow: exam.refLow ?? undefined,
+            refHigh: exam.refHigh ?? undefined,
+          })),
+        };
+      },
+    };
   }
 
   private setState(state: LinkState): void {

@@ -142,6 +142,29 @@ export interface ResultRecord {
 
 // ── Μονάδες υγείας & πίνακας σύνδεσης εξετάσεων ──────────────
 
+/** Εξετάσεις που ζητήθηκαν με barcode (host query από τον αναλυτή). */
+export interface BarcodeQueryExam {
+  examId: string;
+  examName: string;
+  loincCode: string | null;
+  /** Κωδικός που περιμένει ο αναλυτής (από exam_mappings). */
+  analyzerCode: string | null;
+  examCode: string | null;
+  unit: string | null;
+  refLow: number | null;
+  refHigh: number | null;
+  matched: boolean;
+}
+
+export interface BarcodeQueryResult {
+  barcode: string;
+  referralId: string | null;
+  unitId: string | null;
+  unitCode: string | null;
+  patient: PatientRef;
+  exams: BarcodeQueryExam[];
+}
+
 export interface HealthUnit {
   id: string;
   userId: string | null;

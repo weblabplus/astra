@@ -4,6 +4,7 @@ import {
   ASTM,
   ackByte,
   buildAstmFrames,
+  buildAstmOrderRecords,
   eotByte,
   enqByte,
   nakByte,
@@ -18,6 +19,27 @@ interface PendingControl {
   deferred: Deferred<number>;
 }
 
+export interface AnalyzerQueryTest {
+  code: string;
+  name?: string;
+  unit?: string;
+  refLow?: number;
+  refHigh?: number;
+}
+
+export interface AnalyzerQueryAnswer {
+  sampleId: string;
+  patient?: { id?: string; name?: string; birthDate?: string; sex?: string };
+  tests: AnalyzerQueryTest[];
+}
+
+/** Απαντάει σε host query του αναλυτή (τι εξετάσεις έχει το barcode). */
+export type AnalyzerQueryHandler = (barcode: string) => Promise<AnalyzerQueryAnswer | null>;
+
+export interface SessionHooks {
+  onQuery?: AnalyzerQueryHandler;
+}
+
 /**
  * ASTM E1394 session. Το LIS είναι πάντα ο "receiver" στα εισερχόμενα και ο
  * "sender" στις παραγγελίες, ανεξάρτητα από το ποιος άνοιξε το TCP socket.
@@ -28,7 +50,11 @@ export class AstmSession extends BaseSession {
   private pendingControl: PendingControl | null = null;
   private protocolWarned = false;
 
-  constructor(socket: Socket, instrument: InstrumentConfig) {
+  constructor(
+    socket: Socket,
+    instrument: InstrumentConfig,
+    private readonly hooks: SessionHooks = {},
+  ) {
     super(socket, instrument);
   }
 
@@ -67,6 +93,14 @@ export class AstmSession extends BaseSession {
           this.receivedText = '';
           this.receiving = false;
           const parsed = parseAstmMessage(raw);
+
+          if (parsed.queryBarcode) {
+            // Host query: απαντάμε ασύγχρονα ώστε να συνεχίσει το drain.
+            void this.answerQuery(parsed.queryBarcode);
+            this.receiving = false;
+            continue;
+          }
+
           const message: InboundResultMessage = {
             protocol: 'ASTM',
             controlId: parsed.controlId,
@@ -129,7 +163,84 @@ export class AstmSession extends BaseSession {
     }
   }
 
-  /** Καταγραφή low-level σήματος ελέγχου (ENQ/ACK/NAK/EOT/FRAME). */
+  /**
+   * Host query (Q record): ζητά από την εφαρμογή τις εξετάσεις του barcode και
+   * τις στέλνει πίσω στον αναλυτή ως H/P/O records.
+   */
+  private async answerQuery(barcode: string): Promise<void> {
+    const handler = this.hooks.onQuery;
+    if (!handler) {
+      logger.warn(`[${this.instrument.code}] host query ${barcode} χωρίς handler`);
+      return;
+    }
+
+    try {
+      const answer = await handler(barcode);
+      if (!answer || answer.tests.length === 0) {
+        logger.info(`[${this.instrument.code}] host query ${barcode}: καμία εξέταση`);
+        return;
+      }
+
+      const records = buildAstmOrderRecords(
+        {
+          orderCode: answer.sampleId,
+          sampleId: answer.sampleId,
+          patient: answer.patient,
+          tests: answer.tests.map((test) => ({
+            code: test.code,
+            name: test.name,
+            unit: test.unit,
+          })),
+        },
+        { senderName: 'ASTRA', senderVersion: '1.0' },
+      );
+      const text = `${records.join('\r')}\r`;
+
+      this.emit('log', {
+        instrumentId: this.instrument.id,
+        direction: 'out',
+        protocol: 'ASTM',
+        mode: this.instrument.mode,
+        messageType: 'WORKLIST',
+        controlId: null,
+        status: 'ok',
+        payload: text,
+      });
+
+      await this.transmit(text);
+      logger.info(
+        `[${this.instrument.code}] host query ${barcode} → ${answer.tests.length} εξετάσεις`,
+      );
+    } catch (err) {
+      logger.warn(`[${this.instrument.code}] host query απέτυχε: ${(err as Error).message}`);
+    }
+  }
+
+  /** Αποστολή μηνύματος προς τον αναλυτή με ENQ/ACK/FRAME/EOT. */
+  private async transmit(text: string): Promise<void> {
+    this.write(enqByte());
+    this.logSignal('out', 'ENQ');
+    const enqAck = await this.waitForControl('query ENQ');
+    if (enqAck === ASTM.NAK) throw new Error('Ο αναλυτής απέρριψε το ENQ (NAK)');
+
+    const frames = buildAstmFrames(text, {
+      checksum: this.instrument.options.checksum,
+      frameSize: this.instrument.options.frameSize,
+    });
+    for (const frame of frames) {
+      const frameNumber = frame[1] - 0x30;
+      this.write(frame);
+      this.logSignal('out', `FRAME ${frameNumber} · ${frame.length} bytes`);
+      const ack = await this.waitForControl(`query frame ${frameNumber}`);
+      if (ack === ASTM.NAK) throw new Error(`Ο αναλυτής απέρριψε το frame ${frameNumber} (NAK)`);
+    }
+
+    this.write(eotByte());
+    this.logSignal('out', 'EOT');
+    await this.waitForControl('query EOT').catch(() => undefined);
+  }
+
+  /** Καταγραφή σήματος ελέγχου (ENQ/ACK/NAK/EOT/FRAME). */
   private logSignal(direction: 'in' | 'out', signal: string): void {
     this.emit('log', {
       instrumentId: this.instrument.id,

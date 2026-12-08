@@ -8,7 +8,8 @@ import type {
   InstrumentInput,
   OrderRequest,
 } from '../domain/types';
-import type { ExamRoutingService } from '../services/exam-routing.service';import type { InstrumentService } from '../services/instrument.service';
+import type { ExamRoutingService } from '../services/exam-routing.service';
+import type { BarcodeQueryService } from '../services/barcode-query.service';import type { InstrumentService } from '../services/instrument.service';
 import { InstrumentError } from '../services/instrument.service';
 import { OrderError, OrderService } from '../services/order.service';
 import type { RuntimeManager } from '../runtime/runtime-manager';
@@ -28,6 +29,7 @@ export interface ApiDependencies {
   routing: ExamRoutingService;
   /** Χρήστες neon_auth (προαιρετικό — μόνο με DB). */
   listUsers?: (query?: string) => Promise<Array<{ id: string; name: string | null; email: string | null }>>;
+  barcodeQuery: BarcodeQueryService;
 }
 
 function asyncHandler(
@@ -327,6 +329,19 @@ export function createApiRouter(deps: ApiDependencies): Router {
       const instrument = await deps.instruments.get(req.params.id);
       const items = await deps.routing.worklist(instrument);
       res.json({ instrument: instrument.code, unitId: instrument.healthUnitId, items });
+    }),
+  );
+
+  /** Host query: εξετάσεις παραπεμπτικού για barcode (όπως ρωτά ο αναλυτής). */
+  router.get(
+    '/instruments/:id/query',
+    asyncHandler(async (req, res) => {
+      const barcode = typeof req.query.barcode === 'string' ? req.query.barcode.trim() : '';
+      if (!barcode) throw new OrderError(400, 'Απαιτείται barcode');
+      const instrument = await deps.instruments.get(req.params.id);
+      const result = await deps.barcodeQuery.resolve(instrument, barcode);
+      if (!result) throw new OrderError(404, `Δεν βρέθηκε παραπεμπτικό για barcode ${barcode}`);
+      res.json(result);
     }),
   );
 
