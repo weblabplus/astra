@@ -97,14 +97,34 @@ CREATE INDEX IF NOT EXISTS results_order_idx ON ${schema}.results (order_id);
 -- Μονάδες υγείας / ιατρεία (αντιστοιχία με neon_auth."user")
 -- ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS ${schema}.health_units (
-  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id     uuid UNIQUE,                 -- neon_auth."user"."id"
-  code        text NOT NULL UNIQUE,        -- σύντομος κωδικός μονάδας
-  name        text NOT NULL,
-  active      boolean NOT NULL DEFAULT true,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  updated_at  timestamptz NOT NULL DEFAULT now()
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id        uuid UNIQUE,              -- legacy: κύριος χρήστης (βλ. unit_users)
+  code           text NOT NULL UNIQUE,     -- σύντομος κωδικός μονάδας
+  name           text NOT NULL,
+  vat_number     text,                     -- ΑΦΜ φορέα (ΗΔΥΚΑ)
+  hdyka_unit_id  text,                     -- healthCareUnitId / userUnitId (ΗΔΥΚΑ)
+  active         boolean NOT NULL DEFAULT true,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE ${schema}.health_units ADD COLUMN IF NOT EXISTS vat_number text;
+ALTER TABLE ${schema}.health_units ADD COLUMN IF NOT EXISTS hdyka_unit_id text;
+CREATE INDEX IF NOT EXISTS health_units_hdyka_idx ON ${schema}.health_units (hdyka_unit_id);
+
+-- Μονάδα ← πολλοί χρήστες (ένας χρήστης ανήκει σε μία μονάδα)
+CREATE TABLE IF NOT EXISTS ${schema}.unit_users (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  unit_id      uuid NOT NULL REFERENCES ${schema}.health_units(id) ON DELETE CASCADE,
+  user_id      uuid NOT NULL UNIQUE,
+  user_name    text,
+  user_email   text,
+  source       text NOT NULL DEFAULT 'manual',   -- 'hdyka' | 'manual'
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS unit_users_unit_idx ON ${schema}.unit_users (unit_id);
 
 -- ─────────────────────────────────────────────────────────────
 -- Πίνακας σύνδεσης εξετάσεων: exam ↔ LOINC ↔ κωδικός αναλυτή

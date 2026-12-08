@@ -147,6 +147,10 @@ export interface HealthUnit {
   userId: string | null;
   code: string;
   name: string;
+  /** ΑΦΜ φορέα από ΗΔΥΚΑ. */
+  vatNumber?: string | null;
+  /** healthCareUnitId / userUnitId από ΗΔΥΚΑ. */
+  hdykaUnitId?: string | null;
   active: boolean;
 }
 
@@ -154,7 +158,25 @@ export interface HealthUnitInput {
   userId?: string | null;
   code: string;
   name: string;
+  vatNumber?: string | null;
+  hdykaUnitId?: string | null;
   active?: boolean;
+}
+
+export interface UnitUser {
+  id: string;
+  unitId: string;
+  userId: string;
+  userName: string | null;
+  userEmail: string | null;
+  source: 'hdyka' | 'manual';
+}
+
+export interface UnitUserInput {
+  userId: string;
+  userName?: string | null;
+  userEmail?: string | null;
+  source?: 'hdyka' | 'manual';
 }
 
 export interface ExamMapping {
@@ -228,6 +250,19 @@ export interface HealthUnitRepository {
   listExams(unitId: string): Promise<UnitExam[]>;
   addExam(unitId: string, examMappingId: string): Promise<UnitExam>;
   removeExam(unitId: string, examMappingId: string): Promise<boolean>;
+  listUsers(unitId: string): Promise<UnitUser[]>;
+  assignUser(unitId: string, input: UnitUserInput): Promise<UnitUser>;
+  removeUser(unitId: string, userId: string): Promise<boolean>;
+  /** Συγχρονισμός μονάδων/μελών από ΗΔΥΚΑ (στο in-memory mode επιστρέφει μηδενικά). */
+  syncFromHdyka(): Promise<HealthUnitSyncResult>;
+}
+
+export interface HealthUnitSyncResult {
+  users: number;
+  unitsCreated: number;
+  unitsUpdated: number;
+  memberships: number;
+  skipped: number;
 }
 
 export interface MessageLogEntry {

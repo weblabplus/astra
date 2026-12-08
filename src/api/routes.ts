@@ -26,6 +26,8 @@ export interface ApiDependencies {
   units: HealthUnitRepository;
   exams: ExamCatalogRepository;
   routing: ExamRoutingService;
+  /** Χρήστες neon_auth (προαιρετικό — μόνο με DB). */
+  listUsers?: (query?: string) => Promise<Array<{ id: string; name: string | null; email: string | null }>>;
 }
 
 function asyncHandler(
@@ -159,12 +161,73 @@ export function createApiRouter(deps: ApiDependencies): Router {
       const units = await deps.units.list();
       res.json(
         await Promise.all(
-          units.map(async (unit) => ({
-            ...unit,
-            examCount: (await deps.units.listExams(unit.id)).filter((exam) => exam.active).length,
-          })),
+          units.map(async (unit) => {
+            const [exams, members] = await Promise.all([
+              deps.units.listExams(unit.id),
+              deps.units.listUsers(unit.id),
+            ]);
+            return {
+              ...unit,
+              examCount: exams.filter((exam) => exam.active).length,
+              members,
+              memberCount: members.length,
+            };
+          }),
         ),
       );
+    }),
+  );
+
+  /** Συγχρονισμός μονάδων/μελών από τα στοιχεία φορέα του ΗΔΥΚΑ. */
+  router.post(
+    '/units/sync',
+    asyncHandler(async (_req, res) => {
+      res.json(await deps.units.syncFromHdyka());
+    }),
+  );
+
+  /** Χρήστες της εφαρμογής (neon_auth) για ανάθεση σε μονάδα. */
+  router.get(
+    '/users',
+    asyncHandler(async (req, res) => {
+      if (!deps.listUsers) {
+        res.json([]);
+        return;
+      }
+      res.json(await deps.listUsers(typeof req.query.query === 'string' ? req.query.query : undefined));
+    }),
+  );
+
+  /** Μέλη μονάδας. */
+  router.get(
+    '/units/:id/users',
+    asyncHandler(async (req, res) => {
+      res.json(await deps.units.listUsers(req.params.id));
+    }),
+  );
+
+  router.post(
+    '/units/:id/users',
+    asyncHandler(async (req, res) => {
+      const input = req.body as { userId?: string; userName?: string; userEmail?: string };
+      if (!input?.userId) throw new OrderError(400, 'Απαιτείται userId');
+      res.status(201).json(
+        await deps.units.assignUser(req.params.id, {
+          userId: input.userId,
+          userName: input.userName ?? null,
+          userEmail: input.userEmail ?? null,
+          source: 'manual',
+        }),
+      );
+    }),
+  );
+
+  router.delete(
+    '/units/:id/users/:userId',
+    asyncHandler(async (req, res) => {
+      const removed = await deps.units.removeUser(req.params.id, req.params.userId);
+      if (!removed) throw new OrderError(404, 'Ο χρήστης δεν ανήκει στη μονάδα');
+      res.status(204).send();
     }),
   );
 

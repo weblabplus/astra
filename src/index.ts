@@ -11,6 +11,7 @@ import {
   PgExamCatalogRepository,
   PgHealthUnitRepository,
   PgWorklistRepository,
+  listDirectoryUsers,
 } from './db/repositories/exams.repo';
 import {
   MemoryExamCatalogRepository,
@@ -88,6 +89,7 @@ export async function startAstra(options: { port?: number; startRuntimes?: boole
     units: repos.units,
     exams: repos.exams,
     routing,
+    listUsers: repos.persistent ? listDirectoryUsers : undefined,
   };
 
   if (options.startRuntimes !== false) {

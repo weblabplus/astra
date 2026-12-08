@@ -5,10 +5,14 @@ import type {
   HealthUnit,
   HealthUnitInput,
   HealthUnitRepository,
+  HealthUnitSyncResult,
   Priority,
   UnitExam,
+  UnitUser,
+  UnitUserInput,
 } from '../../domain/types';
 import { query, table } from '../pool';
+import { logger } from '../../logger';
 
 interface ExamRow {
   id: string;
@@ -29,7 +33,18 @@ interface UnitRow {
   user_id: string | null;
   code: string;
   name: string;
+  vat_number: string | null;
+  hdyka_unit_id: string | null;
   active: boolean;
+}
+
+interface UnitUserRow {
+  id: string;
+  unit_id: string;
+  user_id: string;
+  user_name: string | null;
+  user_email: string | null;
+  source: string;
 }
 
 interface UnitExamRow extends ExamRow {
@@ -64,7 +79,20 @@ function toUnit(row: UnitRow): HealthUnit {
     userId: row.user_id,
     code: row.code,
     name: row.name,
+    vatNumber: row.vat_number ?? null,
+    hdykaUnitId: row.hdyka_unit_id ?? null,
     active: row.active,
+  };
+}
+
+function toUnitUser(row: UnitUserRow): UnitUser {
+  return {
+    id: row.id,
+    unitId: row.unit_id,
+    userId: row.user_id,
+    userName: row.user_name,
+    userEmail: row.user_email,
+    source: row.source === 'hdyka' ? 'hdyka' : 'manual',
   };
 }
 
@@ -165,20 +193,39 @@ export class PgHealthUnitRepository implements HealthUnitRepository {
 
   async getByUserId(userId: string): Promise<HealthUnit | null> {
     const rows = await query<UnitRow>(
-      `SELECT * FROM ${table('health_units')} WHERE user_id = $1`,
+      `SELECT u.* FROM ${table('health_units')} u
+         JOIN ${table('unit_users')} m ON m.unit_id = u.id
+        WHERE m.user_id = $1
+        LIMIT 1`,
       [userId],
     );
-    return rows[0] ? toUnit(rows[0]) : null;
+    if (rows[0]) return toUnit(rows[0]);
+    const legacy = await query<UnitRow>(
+      `SELECT * FROM ${table('health_units')} WHERE user_id = $1 LIMIT 1`,
+      [userId],
+    );
+    return legacy[0] ? toUnit(legacy[0]) : null;
   }
 
   async create(input: HealthUnitInput): Promise<HealthUnit> {
     const rows = await query<UnitRow>(
-      `INSERT INTO ${table('health_units')} (user_id, code, name, active)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO ${table('health_units')} (user_id, code, name, vat_number, hdyka_unit_id, active)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [input.userId ?? null, input.code, input.name, input.active ?? true],
+      [
+        input.userId ?? null,
+        input.code,
+        input.name,
+        input.vatNumber ?? null,
+        input.hdykaUnitId ?? null,
+        input.active ?? true,
+      ],
     );
-    return toUnit(rows[0]);
+    const unit = toUnit(rows[0]);
+    if (input.userId) {
+      await this.assignUser(unit.id, { userId: input.userId, source: 'manual' }).catch(() => undefined);
+    }
+    return unit;
   }
 
   async update(id: string, input: Partial<HealthUnitInput>): Promise<HealthUnit | null> {
@@ -186,12 +233,22 @@ export class PgHealthUnitRepository implements HealthUnitRepository {
       `UPDATE ${table('health_units')}
           SET code = COALESCE($2, code),
               name = COALESCE($3, name),
-              active = COALESCE($4, active),
-              user_id = COALESCE($5, user_id),
+              vat_number = COALESCE($4, vat_number),
+              hdyka_unit_id = COALESCE($5, hdyka_unit_id),
+              active = COALESCE($6, active),
+              user_id = COALESCE($7, user_id),
               updated_at = now()
         WHERE id = $1
         RETURNING *`,
-      [id, input.code ?? null, input.name ?? null, input.active ?? null, input.userId ?? null],
+      [
+        id,
+        input.code ?? null,
+        input.name ?? null,
+        input.vatNumber ?? null,
+        input.hdykaUnitId ?? null,
+        input.active ?? null,
+        input.userId ?? null,
+      ],
     );
     return rows[0] ? toUnit(rows[0]) : null;
   }
@@ -247,6 +304,163 @@ export class PgHealthUnitRepository implements HealthUnitRepository {
     );
     return rows.length > 0;
   }
+
+  async listUsers(unitId: string): Promise<UnitUser[]> {
+    const rows = await query<UnitUserRow>(
+      `SELECT * FROM ${table('unit_users')} WHERE unit_id = $1 ORDER BY user_name ASC NULLS LAST, user_email ASC`,
+      [unitId],
+    );
+    return rows.map(toUnitUser);
+  }
+
+  async assignUser(unitId: string, input: UnitUserInput): Promise<UnitUser> {
+    const rows = await query<UnitUserRow>(
+      `INSERT INTO ${table('unit_users')} (unit_id, user_id, user_name, user_email, source)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id) DO UPDATE SET
+         unit_id = EXCLUDED.unit_id,
+         user_name = COALESCE(EXCLUDED.user_name, unit_users.user_name),
+         user_email = COALESCE(EXCLUDED.user_email, unit_users.user_email),
+         source = EXCLUDED.source,
+         updated_at = now()
+       RETURNING *`,
+      [
+        unitId,
+        input.userId,
+        input.userName ?? null,
+        input.userEmail ?? null,
+        input.source ?? 'manual',
+      ],
+    );
+    return toUnitUser(rows[0]);
+  }
+
+  async removeUser(unitId: string, userId: string): Promise<boolean> {
+    const rows = await query<{ id: string }>(
+      `DELETE FROM ${table('unit_users')} WHERE unit_id = $1 AND user_id = $2 RETURNING id`,
+      [unitId, userId],
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Συγχρονισμός μονάδων από ΗΔΥΚΑ: διαβάζει τους χρήστες και τα στοιχεία φορέα
+   * (`organizationName`, `afm`, `healthCareUnitId`) από το ίδιο Neon DB και
+   * δημιουργεί/ενημερώνει μονάδες + μέλη (`unit_users`).
+   */
+  async syncFromHdyka(): Promise<HealthUnitSyncResult> {
+    const rows = await query<{
+      user_id: string;
+      user_name: string | null;
+      user_email: string | null;
+      org_name: string | null;
+      afm: string | null;
+      hdyka_unit_id: string | null;
+    }>(
+      `SELECT u."id"::text                                AS user_id,
+              u."name"                                     AS user_name,
+              u."email"                                    AS user_email,
+              nullif(trim(coalesce(e.data->>'organizationName',
+                                   e.data->'healthcareServices'->>0, '')), '') AS org_name,
+              nullif(regexp_replace(coalesce(e.data->>'afm', ''), '\\D', '', 'g'), '') AS afm,
+              nullif(trim(coalesce(e.data->>'healthCareUnitId',
+                                   e.data->>'userUnitId', '')), '') AS hdyka_unit_id
+         FROM neon_auth."user" u
+         LEFT JOIN public.user_efulfillment e ON e.user_id = u."id"
+        ORDER BY u."createdAt" ASC`,
+    );
+
+    const result: HealthUnitSyncResult = {
+      users: rows.length,
+      unitsCreated: 0,
+      unitsUpdated: 0,
+      memberships: 0,
+      skipped: 0,
+    };
+
+    for (const row of rows) {
+      const name = (row.org_name ?? '').trim();
+      if (!name) {
+        result.skipped += 1;
+        continue;
+      }
+      const code = row.hdyka_unit_id
+        ? `HDYKA-${row.hdyka_unit_id}`
+        : row.afm
+          ? `AFM-${row.afm}`
+          : `UNIT-${row.user_id.slice(0, 8).toUpperCase()}`;
+
+      const existing = row.hdyka_unit_id
+        ? await query<UnitRow>(
+            `SELECT * FROM ${table('health_units')} WHERE hdyka_unit_id = $1 LIMIT 1`,
+            [row.hdyka_unit_id],
+          )
+        : await query<UnitRow>(
+            `SELECT * FROM ${table('health_units')} WHERE code = $1 LIMIT 1`,
+            [code],
+          );
+
+      let unit: HealthUnit;
+      if (existing[0]) {
+        const updated = await query<UnitRow>(
+          `UPDATE ${table('health_units')}
+              SET name = $2,
+                  vat_number = COALESCE($3, vat_number),
+                  hdyka_unit_id = COALESCE($4, hdyka_unit_id),
+                  updated_at = now()
+            WHERE id = $1
+            RETURNING *`,
+          [existing[0].id, name, row.afm, row.hdyka_unit_id],
+        );
+        unit = toUnit(updated[0]);
+        result.unitsUpdated += 1;
+      } else {
+        const created = await query<UnitRow>(
+          `INSERT INTO ${table('health_units')} (code, name, vat_number, hdyka_unit_id, active)
+           VALUES ($1, $2, $3, $4, true)
+           ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+           RETURNING *`,
+          [code, name, row.afm, row.hdyka_unit_id],
+        );
+        unit = toUnit(created[0]);
+        result.unitsCreated += 1;
+      }
+
+      await this.assignUser(unit.id, {
+        userId: row.user_id,
+        userName: row.user_name,
+        userEmail: row.user_email,
+        source: 'hdyka',
+      });
+      result.memberships += 1;
+    }
+
+    logger.info(
+      `[units] sync ΗΔΥΚΑ: users=${result.users} created=${result.unitsCreated} updated=${result.unitsUpdated} memberships=${result.memberships} skipped=${result.skipped}`,
+    );
+    return result;
+  }
+}
+
+export interface DirectoryUser {
+  id: string;
+  name: string | null;
+  email: string | null;
+}
+
+/** Χρήστες από neon_auth (για ανάθεση σε μονάδα). */
+export async function listDirectoryUsers(queryText?: string): Promise<DirectoryUser[]> {
+  const rows = await query<{ id: string; name: string | null; email: string | null }>(
+    `SELECT u."id"::text AS id, u."name" AS name, u."email" AS email
+       FROM neon_auth."user" u
+      WHERE ($1::text IS NULL
+             OR u."name" ILIKE '%' || $1 || '%'
+             OR u."email" ILIKE '%' || $1 || '%')
+      ORDER BY u."name" ASC
+      LIMIT 200`,
+    [queryText?.trim() || null],
+  );
+  return rows;
 }
 
 export interface WorklistRow {

@@ -84,7 +84,8 @@ npm start                           # REST API + TCP runtimes
 | `orders` | Παραγγελίες προς αναλυτή: sample id, tests (JSONB), status, control id |
 | `results` | Αποτελέσματα ανά εξέταση: value, unit, reference range, flags + `unit_id`/`exam_code`/`loinc_code` |
 | `messages` | Πλήρες log εισερχόμενων/εξερχόμενων μηνυμάτων (audit) |
-| **`health_units`** | Μονάδες υγείας / ιατρεία (`user_id` ↔ `neon_auth."user"."id"`) |
+| **`health_units`** | Μονάδες υγείας / ιατρεία (`code`, `name`, `vat_number`, `hdyka_unit_id`) |
+| **`unit_users`** | Μέλη: μονάδα ← πολλοί χρήστες (`user_id` μοναδικό, `source` = `hdyka`/`manual`) |
 | **`exam_mappings`** | **Πίνακας σύνδεσης εξετάσεων**: `exam_code ↔ loinc_code ↔ analyzer_code` (+ μονάδα, όρια) |
 | **`unit_exams`** | Ποιες εξετάσεις (`exam_mappings`) είναι διαθέσιμες σε κάθε μονάδα |
 
@@ -114,6 +115,26 @@ flowchart LR
 Βασικές εξετάσεις (26) γεμίζουν αυτόματα στο `exam_mappings` κατά το migration·
 οι υπόλοιπες προστίθενται με `POST /api/exam-mappings` ή από το admin
 (**Μονάδες υγείας** → προσθήκη από τον κατάλογο).
+
+### Μονάδες από ΗΔΥΚΑ
+
+Η μονάδα κάθε χρήστη διαβάζεται από τα στοιχεία φορέα του ΗΔΥΚΑ
+(`public.user_efulfillment.data`) και συνδέεται απευθείας με τον χρήστη:
+
+| Πεδίο ΗΔΥΚΑ | Χρήση |
+| --- | --- |
+| `organizationName` (ή `healthcareServices[0]`) | `health_units.name` |
+| `afm` | `health_units.vat_number` |
+| `healthCareUnitId` / `userUnitId` | `health_units.hdyka_unit_id` (+ κωδικός `HDYKA-<id>`) |
+
+- `POST /api/units/sync` → δημιουργεί/ενημερώνει μονάδες και `unit_users`
+  (`source = 'hdyka'`). Idempotent: μία μονάδα ανά `hdyka_unit_id`/ΑΦΜ.
+- Μία μονάδα έχει **πολλούς χρήστες**· κάθε χρήστης ανήκει σε **μία** μονάδα
+  (`unit_users.user_id` UNIQUE).
+- Χειροκίνητη σύνδεση: `POST /api/units/:id/users` με `{ userId, userName, userEmail }`,
+  αποσύνδεση: `DELETE /api/units/:id/users/:userId`.
+- Χρήστες για ανάθεση: `GET /api/users?query=<όνομα/email>` (από `neon_auth."user"`).
+- Ο συγχρονισμός τρέχει και από το admin (**Μονάδες υγείας → Συγχρονισμός από ΗΔΥΚΑ**).
 
 Ροή κατάστασης παραγγελίας: `pending → sent → completed` (ή `failed` με `error`).
 Όταν φτάσουν αποτελέσματα με `sampleId` που ταιριάζει σε ανοιχτή παραγγελία, η
@@ -205,6 +226,10 @@ sequenceDiagram
 | `PATCH/DELETE` | `/api/units/:id` | Ενημέρωση / διαγραφή μονάδας |
 | `GET/POST` | `/api/units/:id/exams` | Εξετάσεις μονάδας / προσθήκη (`examMappingId`) |
 | `DELETE` | `/api/units/:id/exams/:mappingId` | Αφαίρεση εξέτασης από μονάδα |
+| `POST` | `/api/units/sync` | Συγχρονισμός μονάδων/μελών από ΗΔΥΚΑ |
+| `GET/POST` | `/api/units/:id/users` | Μέλη μονάδας / σύνδεση χρήστη |
+| `DELETE` | `/api/units/:id/users/:userId` | Αποσύνδεση χρήστη |
+| `GET` | `/api/users?query=` | Χρήστες εφαρμογής για ανάθεση |
 | `GET/POST` | `/api/exam-mappings` | Πίνακας σύνδεσης εξετάσεων (exam ↔ LOINC ↔ analyzer) |
 | `GET` | `/api/instruments/:id/worklist` | Εξετάσεις προς φόρτωση στον αναλυτή |
 

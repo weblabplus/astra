@@ -6,6 +6,7 @@ import type {
   HealthUnit,
   HealthUnitInput,
   HealthUnitRepository,
+  HealthUnitSyncResult,
   InboundResultMessage,
   InstrumentConfig,
   InstrumentInput,
@@ -18,6 +19,8 @@ import type {
   ResultRecord,
   ResultRepository,
   UnitExam,
+  UnitUser,
+  UnitUserInput,
 } from '../../domain/types';
 import { defaultOptions } from '../../instruments/profiles';
 
@@ -316,6 +319,7 @@ export class MemoryExamCatalogRepository implements ExamCatalogRepository {
 export class MemoryHealthUnitRepository implements HealthUnitRepository {
   readonly units: HealthUnit[] = [];
   readonly exams: Array<{ id: string; unitId: string; examMappingId: string; active: boolean }> = [];
+  readonly members: UnitUser[] = [];
 
   constructor(private readonly catalog: MemoryExamCatalogRepository = new MemoryExamCatalogRepository()) {}
 
@@ -328,6 +332,8 @@ export class MemoryHealthUnitRepository implements HealthUnitRepository {
   }
 
   async getByUserId(userId: string): Promise<HealthUnit | null> {
+    const member = this.members.find((entry) => entry.userId === userId);
+    if (member) return this.get(member.unitId);
     return this.units.find((unit) => unit.userId === userId) ?? null;
   }
 
@@ -337,9 +343,14 @@ export class MemoryHealthUnitRepository implements HealthUnitRepository {
       userId: input.userId ?? null,
       code: input.code,
       name: input.name,
+      vatNumber: input.vatNumber ?? null,
+      hdykaUnitId: input.hdykaUnitId ?? null,
       active: input.active ?? true,
     };
     this.units.push(record);
+    if (input.userId) {
+      await this.assignUser(record.id, { userId: input.userId, source: 'manual' });
+    }
     return record;
   }
 
@@ -351,6 +362,8 @@ export class MemoryHealthUnitRepository implements HealthUnitRepository {
       name: input.name ?? unit.name,
       active: input.active ?? unit.active,
       userId: input.userId ?? unit.userId,
+      vatNumber: input.vatNumber ?? unit.vatNumber,
+      hdykaUnitId: input.hdykaUnitId ?? unit.hdykaUnitId,
     });
     return unit;
   }
@@ -394,6 +407,45 @@ export class MemoryHealthUnitRepository implements HealthUnitRepository {
     if (index === -1) return false;
     this.exams.splice(index, 1);
     return true;
+  }
+
+  async listUsers(unitId: string): Promise<UnitUser[]> {
+    return this.members.filter((member) => member.unitId === unitId);
+  }
+
+  async assignUser(unitId: string, input: UnitUserInput): Promise<UnitUser> {
+    const existing = this.members.find((member) => member.userId === input.userId);
+    if (existing) {
+      existing.unitId = unitId;
+      existing.userName = input.userName ?? existing.userName;
+      existing.userEmail = input.userEmail ?? existing.userEmail;
+      existing.source = input.source ?? existing.source;
+      return existing;
+    }
+    const member: UnitUser = {
+      id: randomUUID(),
+      unitId,
+      userId: input.userId,
+      userName: input.userName ?? null,
+      userEmail: input.userEmail ?? null,
+      source: input.source ?? 'manual',
+    };
+    this.members.push(member);
+    return member;
+  }
+
+  async removeUser(unitId: string, userId: string): Promise<boolean> {
+    const index = this.members.findIndex(
+      (member) => member.unitId === unitId && member.userId === userId,
+    );
+    if (index === -1) return false;
+    this.members.splice(index, 1);
+    return true;
+  }
+
+  /** Στο in-memory mode δεν υπάρχει ΗΔΥΚΑ — επιστρέφει μηδενικά. */
+  async syncFromHdyka(): Promise<HealthUnitSyncResult> {
+    return { users: 0, unitsCreated: 0, unitsUpdated: 0, memberships: 0, skipped: 0 };
   }
 }
 
