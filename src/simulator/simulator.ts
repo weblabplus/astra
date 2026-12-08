@@ -181,6 +181,32 @@ export function payloadPresets(): PayloadPreset[] {
     .join('\r')
     .concat('\r');
 
+  // Παράδειγμα με LOINC: το routing χρησιμοποιεί OBX-3.3 = LN.
+  const hl7Loinc = [
+    'MSH|^~\\&|ANALYZER|LAB|ASTRA|MEDILAB|20261208140000||ORU^R01|UNITSIM1|P|2.5',
+    'PID|1||P-UNIT-1||ΠΑΠΑΔΟΠΟΥΛΟΣ^ΓΙΩΡΓΟΣ||19800517|M',
+    'OBR|1|UNIT-ORD-1|UNIT-S-1|PANEL||20261208140000',
+    'OBX|1|NM|2345-7^Glucose^LN||96|mg/dL|70-110|N|||F|||20261208140000',
+    'OBX|2|NM|2823-3^Potassium^LN||4.3|mmol/L|3.5-5.1|N|||F|||20261208140000',
+    'OBX|3|NM|3016-3^TSH^LN||2.0|uIU/mL|0.4-4.0|N|||F|||20261208140000',
+    'NTE|1|L|Το TSH δεν ανήκει στη μονάδα → αποθηκεύεται χωρίς exam_code',
+  ]
+    .join('\r')
+    .concat('\r');
+
+  // Παράδειγμα με LOINC: το routing χρησιμοποιεί το 6ο component (LN).
+  const astmLoinc = [
+    'H|\\^&|||ANALYZER^1.0|||||||P|E1394-97|20261208140000',
+    'P|1|P-UNIT-2|P-UNIT-2||ΔΗΜΗΤΡΙΟΥ^ΜΑΡΙΑ||19750322|F',
+    'O|1|UNIT-S-2|UNIT-S-2||R||20261208140000|||||||F',
+    'R|1|^^^2345-7^Glucose^LN|101|mg/dL|70^110|H||F||||20261208140000',
+    'R|2|^^^2823-3^Potassium^LN|4.1|mmol/L|3.5^5.1|||F||||20261208140000',
+    'R|3|^^^3016-3^TSH^LN|2.2|uIU/mL|0.4^4.0|||F||||20261208140000',
+    'L|1|N',
+  ]
+    .join('\r')
+    .concat('\r');
+
   const hl7OruAbnormal = [
     'MSH|^~\\&|ALINITY|LAB|ASTRA|MEDILAB|20261204123000||ORU^R01|SIM0002|P|2.5',
     'PID|1||P-4004||ΔΗΜΗΤΡΙΟΥ^ΜΑΡΙΑ||19750322|F',
@@ -201,6 +227,13 @@ export function payloadPresets(): PayloadPreset[] {
       payload: astmBasic,
     },
     {
+      id: 'astm-loinc',
+      label: 'ASTM — με LOINC (μονάδα)',
+      protocol: 'ASTM',
+      description: 'LOINC 2345-7/2823-3/3016-3 → routing σε εξετάσεις μονάδας',
+      payload: astmLoinc,
+    },
+    {
       id: 'astm-long',
       label: 'ASTM — πολλά αποτελέσματα',
       protocol: 'ASTM',
@@ -213,6 +246,13 @@ export function payloadPresets(): PayloadPreset[] {
       protocol: 'HL7',
       description: 'PID/OBR + 2 OBX + NTE',
       payload: hl7Oru,
+    },
+    {
+      id: 'hl7-loinc',
+      label: 'HL7 ORU^R01 — με LOINC (μονάδα)',
+      protocol: 'HL7',
+      description: 'OBX-3.3=LN → LOINC routing (2345-7, 2823-3, εκτός μονάδας 3016-3)',
+      payload: hl7Loinc,
     },
     {
       id: 'hl7-oru-critical',
