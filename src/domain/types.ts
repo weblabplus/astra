@@ -159,6 +159,7 @@ export interface BarcodeQueryExam {
 export interface BarcodeQueryResult {
   barcode: string;
   referralId: string | null;
+  visitId: string | null;
   unitId: string | null;
   unitCode: string | null;
   patient: PatientRef;

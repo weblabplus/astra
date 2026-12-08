@@ -87,6 +87,7 @@ export class BarcodeQueryService {
     return {
       barcode: referral.barcode,
       referralId: referral.referralId,
+      visitId: referral.visitId,
       unitId: unit?.id ?? null,
       unitCode: unit?.code ?? null,
       patient: referral.patient,
