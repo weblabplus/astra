@@ -1,10 +1,10 @@
 import { NextFunction, Request, Response, Router } from 'express';
-import type { InstrumentInput, OrderRequest } from '../domain/types';
-import type { InstrumentService } from '../services/instrument.service';
+import type { InstrumentConfig, InstrumentInput, OrderRequest } from '../domain/types';import type { InstrumentService } from '../services/instrument.service';
 import { InstrumentError } from '../services/instrument.service';
 import { OrderError, OrderService } from '../services/order.service';
 import type { RuntimeManager } from '../runtime/runtime-manager';
 import type { MessageLogRepository, OrderRepository, ResultRepository } from '../domain/types';
+import { listTunnels, tunnelForPort } from '../services/tunnel.service';
 import { logger } from '../logger';
 
 export interface ApiDependencies {
@@ -37,6 +37,23 @@ function offsetOf(value: unknown): number {
 export function createApiRouter(deps: ApiDependencies): Router {
   const router = Router();
 
+  /** Εμπλουτίζει ένα όργανο με runtime, tunnel και το endpoint που δηλώνει ο αναλυτής. */
+  async function present(instrument: InstrumentConfig) {
+    const tunnels = instrument.mode === 'server' ? await listTunnels() : [];
+    const tunnel = instrument.mode === 'server' ? tunnelForPort(tunnels, instrument.port) : null;
+    return {
+      ...instrument,
+      runtime: deps.runtime.status(instrument.id)[0] ?? null,
+      tunnel,
+      effectiveEndpoint:
+        instrument.publicEndpoint?.trim() ||
+        tunnel?.publicEndpoint ||
+        (instrument.mode === 'client'
+          ? `${instrument.host ?? ''}:${instrument.port}`
+          : `0.0.0.0:${instrument.port}`),
+    };
+  }
+
   router.get('/health', (_req, res) => {
     res.json({ ok: true, service: 'astra', time: new Date().toISOString() });
   });
@@ -56,7 +73,31 @@ export function createApiRouter(deps: ApiDependencies): Router {
     asyncHandler(async (_req, res) => {
       const list = await deps.instruments.list();
       const statuses = new Map(deps.runtime.status().map((s) => [s.instrumentId, s]));
-      res.json(list.map((instrument) => ({ ...instrument, runtime: statuses.get(instrument.id) ?? null })));
+      const tunnels = await listTunnels();
+      res.json(
+        list.map((instrument) => {
+          const tunnel = instrument.mode === 'server' ? tunnelForPort(tunnels, instrument.port) : null;
+          return {
+            ...instrument,
+            runtime: statuses.get(instrument.id) ?? null,
+            tunnel,
+            effectiveEndpoint:
+              instrument.publicEndpoint?.trim() ||
+              tunnel?.publicEndpoint ||
+              (instrument.mode === 'client'
+                ? `${instrument.host ?? ''}:${instrument.port}`
+                : `0.0.0.0:${instrument.port}`),
+          };
+        }),
+      );
+    }),
+  );
+
+  /** Ενεργά tunnels (ngrok) — για εμφάνιση του δημόσιου endpoint. */
+  router.get(
+    '/tunnels',
+    asyncHandler(async (_req, res) => {
+      res.json(await listTunnels(true));
     }),
   );
 
@@ -64,15 +105,14 @@ export function createApiRouter(deps: ApiDependencies): Router {
     '/instruments',
     asyncHandler(async (req, res) => {
       const created = await deps.instruments.create(req.body as InstrumentInput);
-      res.status(201).json(created);
+      res.status(201).json(await present(created));
     }),
   );
 
   router.get(
     '/instruments/:id',
     asyncHandler(async (req, res) => {
-      const instrument = await deps.instruments.get(req.params.id);
-      res.json({ ...instrument, runtime: deps.runtime.status(instrument.id)[0] ?? null });
+      res.json(await present(await deps.instruments.get(req.params.id)));
     }),
   );
 
@@ -80,7 +120,7 @@ export function createApiRouter(deps: ApiDependencies): Router {
     '/instruments/:id',
     asyncHandler(async (req, res) => {
       const updated = await deps.instruments.update(req.params.id, req.body as Partial<InstrumentInput>);
-      res.json(updated);
+      res.json(await present(updated));
     }),
   );
 

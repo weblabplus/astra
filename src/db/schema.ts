@@ -18,14 +18,17 @@ CREATE TABLE IF NOT EXISTS ${schema}.instruments (
   profile     text NOT NULL DEFAULT 'generic',
   enabled     boolean NOT NULL DEFAULT true,
   allowed_ips jsonb NOT NULL DEFAULT '[]'::jsonb,
+  public_endpoint text,
   options     jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
--- Υπάρχοντα deployments: προσθήκη στήλης χωρίς απώλεια δεδομένων.
+-- Υπάρχοντα deployments: προσθήκη στηλών χωρίς απώλεια δεδομένων.
 ALTER TABLE ${schema}.instruments
   ADD COLUMN IF NOT EXISTS allowed_ips jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE ${schema}.instruments
+  ADD COLUMN IF NOT EXISTS public_endpoint text;
 
 CREATE TABLE IF NOT EXISTS ${schema}.orders (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),

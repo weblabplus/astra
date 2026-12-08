@@ -21,6 +21,7 @@ interface InstrumentRow {
   profile: string;
   enabled: boolean;
   allowed_ips: string[] | null;
+  public_endpoint: string | null;
   options: Partial<InstrumentOptions> | null;
 }
 
@@ -37,6 +38,7 @@ function toConfig(row: InstrumentRow): InstrumentConfig {
     profile: row.profile,
     enabled: row.enabled,
     allowedIps: Array.isArray(row.allowed_ips) ? row.allowed_ips : [],
+    publicEndpoint: row.public_endpoint ?? null,
     options: { ...defaultOptions(row.protocol, row.profile), ...(row.options ?? {}) },
   };
 }
@@ -70,8 +72,8 @@ export class PgInstrumentRepository implements InstrumentRepository {
     const options = { ...defaultOptions(input.protocol, profile), ...(input.options ?? {}) };
     const rows = await query<InstrumentRow>(
       `INSERT INTO ${table('instruments')}
-         (code, name, model, protocol, mode, host, port, profile, enabled, allowed_ips, options)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
+         (code, name, model, protocol, mode, host, port, profile, enabled, allowed_ips, public_endpoint, options)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12::jsonb)
        RETURNING *`,
       [
         input.code,
@@ -84,6 +86,7 @@ export class PgInstrumentRepository implements InstrumentRepository {
         profile,
         input.enabled ?? true,
         JSON.stringify(input.allowedIps ?? []),
+        input.publicEndpoint ?? null,
         JSON.stringify(options),
       ],
     );
@@ -113,7 +116,8 @@ export class PgInstrumentRepository implements InstrumentRepository {
               profile = $8,
               enabled = $9,
               allowed_ips = $10::jsonb,
-              options = $11::jsonb,
+              public_endpoint = $11,
+              options = $12::jsonb,
               updated_at = now()
         WHERE id = $1
         RETURNING *`,
@@ -128,6 +132,7 @@ export class PgInstrumentRepository implements InstrumentRepository {
         profile,
         input.enabled ?? existing.enabled,
         JSON.stringify(input.allowedIps ?? existing.allowedIps),
+        input.publicEndpoint !== undefined ? input.publicEndpoint : existing.publicEndpoint,
         JSON.stringify(options),
       ],
     );

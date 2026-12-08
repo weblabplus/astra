@@ -99,6 +99,7 @@ export class InstrumentService {
     const normalized: InstrumentInput = {
       ...input,
       allowedIps: normalizeAllowedIps(input.allowedIps),
+      publicEndpoint: input.publicEndpoint?.trim() || null,
     };
     validate(normalized);
     const created = await this.instruments.create(normalized);
@@ -121,6 +122,7 @@ export class InstrumentService {
       allowedIps: input.allowedIps !== undefined
         ? normalizeAllowedIps(input.allowedIps)
         : existing.allowedIps,
+      publicEndpoint: input.publicEndpoint !== undefined ? input.publicEndpoint : existing.publicEndpoint,
       options: { ...existing.options, ...(input.options ?? {}) },
     };
     validate(merged);

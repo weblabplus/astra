@@ -73,6 +73,8 @@ export interface InstrumentConfig {
   enabled: boolean;
   /** Server mode: επιτρεπόμενες IP/CIDR για εισερχόμενες συνδέσεις. Κενό = global default. */
   allowedIps: string[];
+  /** Endpoint που χρησιμοποιούν οι αναλυτές (π.χ. `lab.example.com:5310` ή ngrok). */
+  publicEndpoint: string | null;
   options: InstrumentOptions;
 }
 
@@ -87,6 +89,7 @@ export interface InstrumentInput {
   profile?: string;
   enabled?: boolean;
   allowedIps?: string[];
+  publicEndpoint?: string | null;
   options?: Partial<InstrumentOptions>;
 }
 

@@ -76,6 +76,54 @@ describe('REST API', () => {
     (globalThis as Record<string, unknown>).instrumentId = body.id;
   });
 
+  it('exposes an effective endpoint for analyzers to connect to', async () => {
+    const created = await fetch(`${baseUrl}/api/instruments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: 'ENDPOINT-1',
+        name: 'Endpoint test',
+        protocol: 'ASTM',
+        mode: 'server',
+        port: 5421,
+        enabled: false,
+      }),
+    });
+    const server = (await created.json()) as { id: string; effectiveEndpoint: string };
+    expect(server.effectiveEndpoint).toBe('0.0.0.0:5421');
+
+    const patched = await fetch(`${baseUrl}/api/instruments/${server.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ publicEndpoint: 'lab.example.com:9000' }),
+    });
+    const withEndpoint = (await patched.json()) as { publicEndpoint: string };
+    expect(withEndpoint.publicEndpoint).toBe('lab.example.com:9000');
+
+    const list = (await (await fetch(`${baseUrl}/api/instruments`)).json()) as Array<{
+      code: string;
+      effectiveEndpoint: string;
+    }>;
+    expect(list.find((item) => item.code === 'ENDPOINT-1')?.effectiveEndpoint).toBe('lab.example.com:9000');
+
+    const client = await fetch(`${baseUrl}/api/instruments`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code: 'ENDPOINT-2',
+        name: 'Client endpoint',
+        protocol: 'HL7',
+        mode: 'client',
+        host: '10.0.0.5',
+        port: 6000,
+        enabled: false,
+      }),
+    });
+    const clientBody = (await client.json()) as { effectiveEndpoint: string; publicEndpoint: string | null };
+    expect(clientBody.effectiveEndpoint).toBe('10.0.0.5:6000');
+    expect(clientBody.publicEndpoint).toBeNull();
+  });
+
   it('validates instrument input', async () => {
     const res = await fetch(`${baseUrl}/api/instruments`, {
       method: 'POST',

@@ -59,6 +59,8 @@ export const env = {
   defaultProfile: (process.env.ASTRA_DEFAULT_PROFILE || 'generic').trim(),
   /** Server mode: λίστα επιτρεπόμενων IP/CIDR για εισερχόμενες συνδέσεις. */
   allowedIps: (process.env.ASTRA_ALLOWED_IPS || '').trim(),
+  /** Τοπικό API του ngrok για ανίχνευση δημόσιων endpoints (κενό = απενεργοποιημένο). */
+  tunnelApiUrl: (process.env.ASTRA_TUNNEL_API_URL ?? 'http://127.0.0.1:4040').trim(),
 } as const;
 
 export function requireDatabaseUrl(): string {
