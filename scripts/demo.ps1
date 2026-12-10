@@ -37,6 +37,13 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $apiProcess = $null
 $simProcess = $null
 
+# Ο simulator ζει πλέον σε ξεχωριστή εφαρμογή: medilab/astra-sim
+$simRoot = Join-Path (Split-Path -Parent $root) 'astra-sim'
+$simEntry = Join-Path $simRoot 'dist\index.js'
+if (-not (Test-Path $simEntry)) {
+  throw "Λείπει το build του astra-sim ($simEntry). Τρέξε: cd ..\astra-sim; npm install; npm run build"
+}
+
 function Get-FreePort([int]$start = 5300, [int]$end = 5399) {
   for ($p = $start; $p -le $end; $p++) {
     $conn = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue
@@ -140,18 +147,18 @@ try {
   )
 
   Write-Host '→ Αποστολή αποτελεσμάτων από simulator (ASTM & HL7)…' -ForegroundColor DarkGray
-  & node dist/simulator/analyzer-simulator.js --protocol astm --mode client --host 127.0.0.1 --port $astmPort `
+  & node $simEntry --protocol astm --mode client --host 127.0.0.1 --port $astmPort `
     --sample "S-A-$suffix" --patient "P-$suffix" --name 'ΠΑΠΑΔΟΠΟΥΛΟΣ ΓΙΩΡΓΟΣ' `
     --test 'GLU=95:mg/dL:70,110' --test 'HGB=17.2:g/dL:12,16:H' --repeat 1
   if ($LASTEXITCODE -ne 0) { throw 'ASTM simulator failed' }
-  & node dist/simulator/analyzer-simulator.js --protocol hl7 --mode client --host 127.0.0.1 --port $hl7Port `
+  & node $simEntry --protocol hl7 --mode client --host 127.0.0.1 --port $hl7Port `
     --sample "S-H-$suffix" --patient "P-$suffix" --name 'ΠΑΠΑΔΟΠΟΥΛΟΣ ΓΙΩΡΓΟΣ' `
     --test 'GLU=101:mg/dL:70,110:H' --repeat 1
   if ($LASTEXITCODE -ne 0) { throw 'HL7 simulator failed' }
 
   Write-Host '→ Δοκιμή αποστολής παραγγελίας (astra → αναλυτής, ASTM client mode)…' -ForegroundColor DarkGray
   $simProcess = Start-Process -FilePath 'node' -ArgumentList @(
-    'dist/simulator/analyzer-simulator.js', '--protocol', 'astm', '--mode', 'server',
+    $simEntry, '--protocol', 'astm', '--mode', 'server',
     '--port', "$clientPort", '--sample', "S-SIM-$suffix", '--test', 'GLU=88:mg/dL:70,110'
   ) -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $logDir 'astra-sim.out.log') `

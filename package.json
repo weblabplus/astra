@@ -14,8 +14,6 @@
     "reset": "ts-node --transpile-only src/db/reset.ts",
     "demo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo.ps1",
     "tunnel": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel.ps1",
-    "simulator": "ts-node --transpile-only src/simulator/analyzer-simulator.ts",
-    "simulator:gui": "ts-node --transpile-only src/simulator/analyzer-simulator.ts --gui",
     "test": "jest",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rimraf dist"

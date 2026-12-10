@@ -26,7 +26,7 @@ flowchart LR
     ING --> DB[("Neon PostgreSQL\nschema: astra")]
     ORD["OrderService\n(REST API)"] --> RT
     API["Express REST API"] --> ORD
-    SIM["Analyzer Simulator"] -. δοκιμές .-> RT
+    SIM["Analyzer Simulator\n(astra-sim app)"] -. δοκιμές .-> RT
 ```
 
 | Στοιχείο | Ρόλος |
@@ -38,7 +38,10 @@ flowchart LR
 | `src/services` | Ingest αποτελεσμάτων, παραγγελίες, CRUD οργάνων |
 | `src/db` | Pool, migration, repositories (PostgreSQL + in-memory) |
 | `src/api` | REST API |
-| `src/simulator` | Ψεύτικος αναλυτής (ASTM/HL7, server/client) |
+
+> Ο **Analyzer Simulator** είναι πλέον ξεχωριστή εφαρμογή στο `../astra-sim`
+> ([weblabplus/astra-sim](https://github.com/weblabplus/astra-sim)) και δεν αποτελεί
+> μέρος του astra. Βλ. ενότητα 7.
 
 ---
 
@@ -275,14 +278,20 @@ Invoke-RestMethod "http://localhost:3310/api/results?sampleId=S-1001"
 
 ---
 
-## 7. Προσομοιωτής αναλυτή
+## 7. Προσομοιωτής αναλυτή (ξεχωριστή εφαρμογή `astra-sim`)
 
-### Γραφικό περιβάλλον (web GUI)
+Ο simulator **δεν** είναι μέρος του astra — ζει στο `../astra-sim` ως ανεξάρτητη
+εφαρμογή (δικό του `package.json`, build, tests, repo).
 
 ```powershell
-npm run simulator:gui            # http://localhost:3400
-npm run simulator:gui -- --start # αυτόματο Start μόλις ανοίξει
+cd ..\astra-sim
+npm install
+npm run build
+npm run gui:prod                 # http://localhost:3400
+# development: npm run gui       # ts-node, χωρίς build
 ```
+
+### Γραφικό περιβάλλον (web GUI)
 
 Στο GUI μπορείτε να αλλάζετε protocol/mode/host/port, sample/patient, εξετάσεις,
 checksum, repeat/interval και να πατάτε **Start / Send results / Stop**.
@@ -336,13 +345,15 @@ checksum, repeat/interval και να πατάτε **Start / Send results / Stop
 ### Headless (CLI)
 
 ```powershell
+cd ..\astra-sim
+
 # Αναλυτής που ακούει σε TCP και στέλνει αποτελέσματα όταν συνδεθεί το LIS
-npm run simulator -- --protocol astm --mode server --port 5100 `
+npm start -- --protocol astm --mode server --port 5100 `
   --sample S-1001 --patient P-1 --name "ΠΑΠΑΔΟΠΟΥΛΟΣ ΓΙΩΡΓΟΣ" `
   --test "GLU=95:mg/dL:70,110" --test "HGB=17.2:g/dL:12,16:H"
 
 # Αναλυτής που συνδέεται σε LIS (client mode) και στέλνει HL7 ORU
-npm run simulator -- --protocol hl7 --mode client --host 127.0.0.1 --port 5101 `
+npm start -- --protocol hl7 --mode client --host 127.0.0.1 --port 5101 `
   --sample S-2001 --repeat 1
 ```
 
@@ -379,7 +390,8 @@ npm run demo -- -Cleanup     # καθαρισμός δεδομένων στο τ
 npm start
 
 # Terminal 2 — αναλυτής που στέλνει αποτελέσματα (client του LIS)
-npm run simulator -- --protocol astm --mode client --host 127.0.0.1 --port 5100 `
+cd ..\astra-sim
+npm start -- --protocol astm --mode client --host 127.0.0.1 --port 5100 `
   --sample S-1 --test "GLU=95:mg/dL:70,110"
 
 # Terminal 3 — παραγγελία
